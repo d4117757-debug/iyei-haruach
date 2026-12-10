@@ -1,0 +1,217 @@
+// יריב ממוחשב. מקבל מצב ומחזיר פעולה אחת בכל פעם. לא מציץ בקלפים של אחרים (רק בכמות).
+import { RESOURCES, PRODUCES } from '../engine/board.js';
+import { topoOf, pieceDef, scenarioOf, actorOf, score } from '../engine/engine.js';
+import { otherEnd } from '../engine/hexgrid.js';
+import { canAfford, missing, handSize, sumOf } from '../engine/helpers.js';
+import { edgeSpots, edgeFits, settlementSpots, vertexIsOpen, enemyBuilding } from '../engine/network.js';
+import { setupStep, setupEdgeSpots, robberSpots, victimsAt, bankRate } from '../engine/rules/base.js';
+import { islandAt } from '../engine/rules/sea.js';
+
+const ISLAND_PULL = 8; // כמה חזק היריב נמשך לאיים חדשים, לכל נקודת בונוס
+const pips = (n) => (n ? 6 - Math.abs(7 - n) : 0);
+const WEIGHT = { wood: 1.05, brick: 1.0, sheep: 0.95, grain: 1.1, ore: 1.0, gold: 1.5 };
+
+function income(state, p) {
+  const inc = Object.fromEntries(RESOURCES.map((r) => [r, 0]));
+  for (const [v, b] of Object.entries(state.vertices)) {
+    if (b.p !== p) continue;
+    for (const h of topoOf(state).vertices[v].hexes) {
+      const res = PRODUCES[state.hexes[h].terrain];
+      const n = pips(state.hexes[h].number) * (b.type === 'city' ? 2 : 1);
+      if (res === 'gold') for (const r of RESOURCES) inc[r] += n / 3;
+      else if (res) inc[res] += n;
+    }
+  }
+  return inc;
+}
+
+function spotValue(state, p, v, inc = income(state, p)) {
+  let s = 0;
+  const seen = new Set();
+  for (const h of topoOf(state).vertices[v].hexes) {
+    const hex = state.hexes[h];
+    const res = PRODUCES[hex.terrain];
+    if (!res) continue;
+    s += pips(hex.number) * WEIGHT[res];
+    if (res !== 'gold' && !inc[res] && !seen.has(res)) s += 2.2; // משאב שעוד אין לו מקור
+    seen.add(res);
+  }
+  return s;
+}
+const best = (list, value) => {
+  let top = null, topV = -Infinity;
+  for (const x of list) { const v = value(x); if (v > topV) { topV = v; top = x; } }
+  return top;
+};
+
+// חיפוש רוחב מהרשת של השחקן אל מקומות פנויים ליישוב. מחזיר את הקצה הראשון לבנות ואת המרחק.
+function routes(state, p, starts = null) {
+  const topo = topoOf(state);
+  const queue = [];
+  const seen = new Set();
+  const push = (v, type, first, dist) => {
+    const key = `${v}/${type}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    queue.push({ v, type, first, dist });
+  };
+  if (starts) for (const s of starts) push(...s);
+  else {
+    for (const [v, b] of Object.entries(state.vertices)) if (b.p === p) { push(v, 'road', null, 0); push(v, 'ship', null, 0); }
+    for (const [e, x] of Object.entries(state.edges)) {
+      if (x.p !== p) continue;
+      for (const v of [topo.edges[e].a, topo.edges[e].b]) if (!enemyBuilding(state, v, p)) push(v, x.type, null, 0);
+    }
+  }
+  const found = [];
+  for (let i = 0; i < queue.length; i++) {
+    const n = queue[i];
+    if (n.dist > 0 && vertexIsOpen(state, n.v)) found.push(n);
+    if (n.dist >= 6 || enemyBuilding(state, n.v, p)) continue;
+    for (const e of topo.vertices[n.v].edges) {
+      if (state.edges[e] || !edgeFits(state, topo.edges[e], n.type)) continue;
+      push(otherEnd(topo.edges[e], n.v), n.type, n.first ?? { type: n.type, at: e }, n.dist + 1);
+    }
+  }
+  return found;
+}
+
+function expansion(state, p, starts = null) {
+  const inc = income(state, p);
+  const isBonus = (v) => {
+    const isle = islandAt(state, v);
+    return !state.home[p].includes(isle) && !state.discovered[p].includes(isle);
+  };
+  const list = routes(state, p, starts).filter((r) => r.dist <= state.players[p].left[r.type]);
+  const bonus = ISLAND_PULL * scenarioOf(state).islandBonus;
+  for (const r of list) r.bonus = isBonus(r.v);
+  return best(list, (r) => (spotValue(state, p, r.v, inc) + (r.bonus ? bonus : 0)) / (r.dist + 1.6));
+}
+
+function setupAction(state, p) {
+  if (setupStep(state).part === 'settlement') {
+    return { type: 'settlement', at: best(settlementSpots(state, p, { setup: true }), (v) => spotValue(state, p, v)) };
+  }
+  const at = state.setup.at;
+  const target = expansion(state, p, [[at, 'road', null, 0], [at, 'ship', null, 0]]);
+  if (target) return { ...target.first };
+  for (const type of ['road', 'ship']) {
+    const spots = setupEdgeSpots(state, type);
+    if (spots.length) return { type, at: spots[0] };
+  }
+}
+
+// בחירת קלפים לוויתור: קודם מה שיש ממנו הכי הרבה מעבר לצורך
+function pickDiscard(state, p, n) {
+  const have = { ...state.players[p].res };
+  const need = goals(state, p)[0]?.cost ?? {};
+  const bag = {};
+  while (n-- > 0) {
+    const r = best(RESOURCES.filter((x) => have[x] > 0), (x) => have[x] - 2 * Math.min(have[x], need[x] ?? 0));
+    have[r]--; bag[r] = (bag[r] ?? 0) + 1;
+  }
+  return bag;
+}
+function pickGold(state, p, n) {
+  const pl = state.players[p];
+  const have = { ...pl.res };
+  const left = { ...state.bank };
+  const bag = {};
+  const list = goals(state, p);
+  while (n-- > 0) {
+    let r = null;
+    for (const g of list) {
+      r = Object.keys(g.cost).find((x) => have[x] < g.cost[x] && left[x] > 0);
+      if (r) break;
+    }
+    r ??= best(RESOURCES.filter((x) => left[x] > 0), (x) => -have[x]);
+    have[r]++; left[r]--; bag[r] = (bag[r] ?? 0) + 1;
+  }
+  return bag;
+}
+
+function robberAction(state, p) {
+  const topo = topoOf(state);
+  return {
+    type: 'robber',
+    at: best(robberSpots(state), (h) => {
+      let s = 0;
+      for (const v of topo.hexes[h].vertices) {
+        const b = state.vertices[v];
+        if (!b) continue;
+        const w = pips(state.hexes[h].number) * (b.type === 'city' ? 2 : 1);
+        s += b.p === p ? -1.5 * w : w * (1 + score(state, b.p) / 10);
+      }
+      return s + (victimsAt(state, h, p).length ? 2 : 0);
+    }),
+  };
+}
+
+// רשימת מטרות לפי עדיפות: כל מטרה היא פעולה ומחיר
+function goals(state, p) {
+  const pl = state.players[p];
+  const list = [];
+  const inc = income(state, p);
+  const add = (action, value) => {
+    const cost = pieceDef(state, action.type).cost;
+    const wait = sumOf(missing(pl, cost));
+    list.push({ action, cost, value: value / (1 + 0.35 * wait) });
+  };
+  const spots = pl.left.settlement ? settlementSpots(state, p) : [];
+  if (spots.length) {
+    const at = best(spots, (v) => spotValue(state, p, v, inc));
+    add({ type: 'settlement', at }, 10 + spotValue(state, p, at, inc) / 3);
+  }
+  if (pl.left.city) {
+    const mine = Object.keys(state.vertices).filter((v) => state.vertices[v].p === p && state.vertices[v].type === 'settlement');
+    const at = best(mine, (v) => spotValue(state, p, v, inc));
+    if (at) add({ type: 'city', at }, 9 + spotValue(state, p, at, inc) / 4);
+  }
+  if (pl.left.settlement && spots.length < 2) {
+    const t = expansion(state, p);
+    if (t) add(t.first, (spots.length ? 4 : 11 - t.dist) + (t.bonus ? 4 : 0));
+  }
+  // מרדף אחרי הדרך הארוכה כשאין מה לעשות עם הקלפים
+  const rival = Math.max(0, ...state.longest.lens.filter((_, i) => i !== p));
+  if (state.longest.p !== p && state.longest.lens[p] + 3 >= Math.max(5, rival + 1)) {
+    for (const type of ['road', 'ship']) {
+      if (!pl.left[type]) continue;
+      const at = edgeSpots(state, p, type)[0];
+      if (at) add({ type, at }, 3);
+    }
+  }
+  return list.sort((a, b) => b.value - a.value);
+}
+
+function mainAction(state, p) {
+  const pl = state.players[p];
+  const list = goals(state, p);
+  const top = list[0];
+  for (const g of list) {
+    if (!canAfford(pl, g.cost)) continue;
+    // לא מבזבזים קלפים שדרושים למטרה הראשית, אלא אם היד גדולה
+    const hurts = g !== top && Object.keys(g.cost).some((r) => pl.res[r] - g.cost[r] < (top.cost[r] ?? 0) && top.cost[r]);
+    if (!hurts || handSize(pl) > 8) return g.action;
+  }
+  for (const g of list.slice(0, 3)) {
+    const need = missing(pl, g.cost);
+    const get = Object.keys(need).find((r) => state.bank[r] > 0);
+    const give = RESOURCES.filter((r) => pl.res[r] - (g.cost[r] ?? 0) >= bankRate(state, p, r));
+    if (get && give.length && (sumOf(need) <= give.length || handSize(pl) > 7)) {
+      return { type: 'bank', give: best(give, (r) => pl.res[r]), get };
+    }
+  }
+  return { type: 'end' };
+}
+
+export function chooseAction(state) {
+  const p = actorOf(state);
+  const q = state.queue[0];
+  if (q?.kind === 'discard') return { type: 'discard', bag: pickDiscard(state, p, q.n) };
+  if (q?.kind === 'gold') return { type: 'gold', bag: pickGold(state, p, q.n) };
+  if (q?.kind === 'steal') return { type: 'steal', victim: best(q.victims, (v) => score(state, v)) };
+  if (state.phase === 'setup') return setupAction(state, p);
+  if (state.phase === 'roll') return { type: 'roll' };
+  if (state.phase === 'robber') return robberAction(state, p);
+  return mainAction(state, p);
+}

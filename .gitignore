@@ -1,0 +1,7 @@
+node_modules/
+*.log
+
+# עבודת אמנות גולמית וטיוטות (לא נדרשות למשחק)
+art/pieces-raw/
+art/draft/
+.before.txt
