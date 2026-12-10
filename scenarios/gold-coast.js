@@ -16,9 +16,10 @@ export default {
       numbers: [3, 4, 4, 5, 6, 8, 9, 9, 10, 11],
     },
   },
-  modules: ['base', 'sea', 'dev', 'trade'],
+  modules: ['base', 'sea', 'dev', 'trade', 'pirate'],
   ports: { G: ['any', 'any', 'sheep', 'wood'] },
   islandBonus: 2,
   target: 12,
-  players: [2, 2],
+  targetBy: { 3: 11 },
+  players: [2, 3],
 };

@@ -1,17 +1,35 @@
 // יריב ממוחשב. מקבל מצב ומחזיר פעולה אחת בכל פעם. לא מציץ בקלפים של אחרים (רק בכמות).
+// שלוש רמות (state.players[p].level): easy מהסס וטועה, normal משחק ישר, hard מתכנן ורודף אחרי המוביל.
+// אף רמה לא מקבלת קלפים או קוביות טובות יותר: ההבדל הוא רק בהחלטות.
 import { RESOURCES, PRODUCES } from '../engine/board.js';
-import { topoOf, pieceDef, scenarioOf, actorOf, publicScore } from '../engine/engine.js';
+import { topoOf, pieceDef, scenarioOf, actorOf, publicScore, score } from '../engine/engine.js';
 import { otherEnd } from '../engine/hexgrid.js';
 import { canAfford, missing, handSize, sumOf } from '../engine/helpers.js';
-import { edgeSpots, edgeFits, settlementSpots, vertexIsOpen, enemyBuilding } from '../engine/network.js';
+import { edgeSpots, edgeFits, edgeBlocked, settlementSpots, vertexIsOpen, enemyBuilding } from '../engine/network.js';
 import { setupStep, setupEdgeSpots, robberSpots, victimsAt, bankRate } from '../engine/rules/base.js';
-import { islandAt } from '../engine/rules/sea.js';
+import { islandAt, islandsOf, ownIslands } from '../engine/rules/sea.js';
+import { hasPirate, pirateSpots, pirateVictims } from '../engine/rules/pirate.js';
+import { fogLeft, touchesFog } from '../engine/rules/fog.js';
 import { hasTrade, portAt, canOffer } from '../engine/rules/trade.js';
 import { hasDev, canPlayDev, deckSize, freeTypes, DEV_COST, ARMY_MIN } from '../engine/rules/dev.js';
 
 const ISLAND_PULL = 8; // כמה חזק היריב נמשך לאיים חדשים, לכל נקודת בונוס
 const pips = (n) => (n ? 6 - Math.abs(7 - n) : 0);
 const WEIGHT = { wood: 1.05, brick: 1.0, sheep: 0.95, grain: 1.1, ore: 1.0, gold: 1.5 };
+const levelOf = (state, p) => state.players[p].level ?? 'normal';
+const isEasy = (state, p) => levelOf(state, p) === 'easy';
+const isHard = (state, p) => levelOf(state, p) === 'hard';
+// מספר בין 0 ל-1 שנקבע מהמצב ומהמפתח, בלי לשנות את המצב: כך משחק שמור ממשיך בדיוק אותו דבר
+function chance(state, key) {
+  let h = (state.rng ^ Math.imul(state.turn + 1, 0x9e3779b1)) | 0;
+  for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 0x01000193);
+  h ^= h >>> 15; h = Math.imul(h, 0x2c1b3c6d); h ^= h >>> 12;
+  return (h >>> 0) / 4294967296;
+}
+// המוביל מבין היריבים, לפי מה שרואים על השולחן
+function leaderOf(state, p) {
+  return best(state.players.filter((x) => x.id !== p).map((x) => x.id), (x) => publicScore(state, x));
+}
 
 function income(state, p) {
   const inc = Object.fromEntries(RESOURCES.map((r) => [r, 0]));
@@ -41,6 +59,7 @@ function spotValue(state, p, v, inc = income(state, p)) {
   // נמל: כללי שווה מעט, ונמל של משאב שווה יותר כשיש לשחקן מקור למשאב הזה
   const port = hasTrade(state) ? portAt(state, v) : null;
   if (port) s += port === 'any' ? 1.5 : inc[port] ? 2.5 : 0.8;
+  if (isHard(state, p)) s += 0.6 * seen.size;
   return s;
 }
 const best = (list, value) => {
@@ -50,7 +69,7 @@ const best = (list, value) => {
 };
 
 // חיפוש רוחב מהרשת של השחקן אל מקומות פנויים ליישוב. מחזיר את הקצה הראשון לבנות ואת המרחק.
-function routes(state, p, starts = null) {
+function routes(state, p, starts = null, isGoal = (v) => vertexIsOpen(state, v)) {
   const topo = topoOf(state);
   const queue = [];
   const seen = new Set();
@@ -71,10 +90,10 @@ function routes(state, p, starts = null) {
   const found = [];
   for (let i = 0; i < queue.length; i++) {
     const n = queue[i];
-    if (n.dist > 0 && vertexIsOpen(state, n.v)) found.push(n);
+    if (n.dist > 0 && isGoal(n.v)) found.push(n);
     if (n.dist >= 6 || enemyBuilding(state, n.v, p)) continue;
     for (const e of topo.vertices[n.v].edges) {
-      if (state.edges[e] || !edgeFits(state, topo.edges[e], n.type)) continue;
+      if (state.edges[e] || !edgeFits(state, topo.edges[e], n.type) || (n.dist === 0 && edgeBlocked(state, e, n.type))) continue;
       push(otherEnd(topo.edges[e], n.v), n.type, n.first ?? { type: n.type, at: e }, n.dist + 1);
     }
   }
@@ -83,10 +102,9 @@ function routes(state, p, starts = null) {
 
 function expansion(state, p, starts = null) {
   const inc = income(state, p);
-  const isBonus = (v) => {
-    const isle = islandAt(state, v);
-    return !state.home[p].includes(isle) && !state.discovered[p].includes(isle);
-  };
+  const map = islandsOf(state);
+  const own = ownIslands(state, p, null, map);
+  const isBonus = (v) => !own.has(islandAt(state, v, map));
   const list = routes(state, p, starts).filter((r) => r.dist <= state.players[p].left[r.type]);
   const bonus = ISLAND_PULL * scenarioOf(state).islandBonus;
   for (const r of list) r.bonus = isBonus(r.v);
@@ -95,7 +113,14 @@ function expansion(state, p, starts = null) {
 
 function setupAction(state, p) {
   if (setupStep(state).part === 'settlement') {
-    return { type: 'settlement', at: best(settlementSpots(state, p, { setup: true }), (v) => spotValue(state, p, v)) };
+    const spots = settlementSpots(state, p, { setup: true });
+    if (!isHard(state, p)) {
+      // קל: אחד מחמשת המקומות הטובים. רגיל: אחד משלושת הטובים
+      const sorted = spots.map((v) => [spotValue(state, p, v), v]).sort((a, b) => b[0] - a[0]);
+      const among = Math.min(isEasy(state, p) ? 5 : 3, sorted.length);
+      return { type: 'settlement', at: sorted[Math.floor(chance(state, `setup${state.setup.index}`) * among)][1] };
+    }
+    return { type: 'settlement', at: best(spots, (v) => spotValue(state, p, v)) };
   }
   const at = state.setup.at;
   const target = expansion(state, p, [[at, 'road', null, 0], [at, 'ship', null, 0]]);
@@ -135,21 +160,47 @@ function pickGold(state, p, n) {
   return bag;
 }
 
+// כמה כדאי לחסום יריב: ברמה הקשה המוביל הוא המטרה הראשית
+function threat(state, p, rival) {
+  const base = 1 + publicScore(state, rival) / 10;
+  return isHard(state, p) && rival === leaderOf(state, p) ? base * 1.6 : base;
+}
+function robberValue(state, p, h) {
+  let s = 0;
+  for (const v of topoOf(state).hexes[h].vertices) {
+    const b = state.vertices[v];
+    if (!b) continue;
+    const w = pips(state.hexes[h].number) * (b.type === 'city' ? 2 : 1);
+    s += b.p === p ? -1.5 * w : w * threat(state, p, b.p);
+  }
+  return s + (victimsAt(state, h, p).length ? 2 : 0);
+}
+// הפיראט שווה כשהוא יושב על ספינות של יריב, ועוד יותר כשהוא כרגע חוסם אותי
+function pirateValue(state, p, h) {
+  let s = 0;
+  for (const e of topoOf(state).hexes[h].edges) {
+    const x = state.edges[e];
+    if (x?.type !== 'ship') continue;
+    s += x.p === p ? -3 : 2.4 * threat(state, p, x.p);
+  }
+  return s + (pirateVictims(state, h, p).length ? 2 : 0);
+}
 function robberAction(state, p) {
-  const topo = topoOf(state);
-  return {
-    type: 'robber',
-    at: best(robberSpots(state), (h) => {
-      let s = 0;
-      for (const v of topo.hexes[h].vertices) {
-        const b = state.vertices[v];
-        if (!b) continue;
-        const w = pips(state.hexes[h].number) * (b.type === 'city' ? 2 : 1);
-        s += b.p === p ? -1.5 * w : w * (1 + publicScore(state, b.p) / 10);
-      }
-      return s + (victimsAt(state, h, p).length ? 2 : 0);
-    }),
-  };
+  const land = robberSpots(state);
+  const sea = hasPirate(state) ? pirateSpots(state) : [];
+  if (isEasy(state, p)) {
+    // רמה קלה: מקום כלשהו שפוגע במישהו אחר ולא בי
+    const ok = land.filter((h) => robberValue(state, p, h) > 0);
+    const list = ok.length ? ok : land;
+    return { type: 'robber', at: list[Math.floor(chance(state, 'robber') * list.length)] };
+  }
+  const at = best(land, (h) => robberValue(state, p, h));
+  const seaAt = best(sea, (h) => pirateValue(state, p, h));
+  if (seaAt !== null) {
+    const now = state.pirate !== null && topoOf(state).hexes[state.pirate].edges.some((e) => state.edges[e]?.p === p && state.edges[e].type === 'ship');
+    if (pirateValue(state, p, seaAt) + (now ? 4 : 0) > robberValue(state, p, at) + 1) return { type: 'pirate', at: seaAt };
+  }
+  return { type: 'robber', at };
 }
 
 // רשימת מטרות לפי עדיפות: כל מטרה היא פעולה ומחיר
@@ -157,9 +208,12 @@ function goals(state, p) {
   const pl = state.players[p];
   const list = [];
   const inc = income(state, p);
+  const easy = isEasy(state, p), hard = isHard(state, p);
   const add = (action, value, cost = pieceDef(state, action.type).cost) => {
     const wait = sumOf(missing(pl, cost));
-    list.push({ action, cost, value: value / (1 + 0.35 * wait) });
+    // רמה קלה: סדר העדיפויות מתערבב מתור לתור. רמה רגילה: מתערבב מעט
+    const mood = hard ? 1 : (easy ? 0.58 : 0.7) + (easy ? 0.84 : 0.6) * chance(state, `goal${action.type}`);
+    list.push({ action, cost, value: (value * mood) / (1 + 0.35 * wait) });
   };
   const spots = pl.left.settlement ? settlementSpots(state, p) : [];
   if (spots.length) {
@@ -177,7 +231,7 @@ function goals(state, p) {
   }
   // מרדף אחרי הדרך הארוכה כשאין מה לעשות עם הקלפים
   const rival = Math.max(0, ...state.longest.lens.filter((_, i) => i !== p));
-  if (state.longest.p !== p && state.longest.lens[p] + 3 >= Math.max(5, rival + 1)) {
+  if (!easy && state.longest.p !== p && state.longest.lens[p] + 3 >= Math.max(5, rival + 1)) {
     for (const type of ['road', 'ship']) {
       if (!pl.left[type]) continue;
       const at = edgeSpots(state, p, type)[0];
@@ -187,7 +241,12 @@ function goals(state, p) {
   // קלף פיתוח: כשאין בנייה טובה יותר, ויותר כשאפשר לזכות בצבא הגדול
   if (hasDev(state) && deckSize(state)) {
     const armyRace = state.army !== p && state.knights[p] + 2 >= ARMY_MIN ? 1.5 : 0;
-    add({ type: 'buyDev' }, 5 + armyRace, DEV_COST);
+    add({ type: 'buyDev' }, 5 + armyRace + (hard ? 1.5 : 0), DEV_COST);
+  }
+  // ערפל: מפליגים או סוללים אל האריח המוסתר הקרוב. מי שמגלה מקבל משאב
+  if (fogLeft(state)) {
+    const t = best(routes(state, p, null, (v) => touchesFog(state, v)).filter((r) => r.dist <= pl.left[r.type]), (r) => -r.dist);
+    if (t) add(t.first, 9.5 - t.dist);
   }
   return list.sort((a, b) => b.value - a.value);
 }
@@ -198,9 +257,12 @@ const blocksMe = (state, p) => state.robber !== null
 function wantsKnight(state, p) {
   if (!canPlayDev(state, p, 'knight')) return false;
   if (blocksMe(state, p)) return true;
+  if (isEasy(state, p)) return false;
   const mine = state.knights[p] + 1;
   const rival = Math.max(0, ...state.knights.filter((_, i) => i !== p));
-  return state.army !== p && mine >= ARMY_MIN && mine > rival;
+  if (state.army !== p && mine >= ARMY_MIN && mine > rival) return true;
+  // רמה קשה: כשיריב קרוב לניצחון, האביר יוצא לעצור אותו
+  return isHard(state, p) && state.phase === 'main' && publicScore(state, leaderOf(state, p)) >= state.target - 3;
 }
 // כמה קלפים יש ליריבים מכל סוג: רק מה שאפשר לספור מהשולחן (19 פחות הבנק ופחות היד שלי)
 const othersHold = (state, p, r) => 19 - state.bank[r] - state.players[p].res[r];
@@ -210,7 +272,7 @@ function devAction(state, p) {
   if (canPlayDev(state, p, 'monopoly')) {
     const need = goals(state, p)[0]?.cost ?? {};
     const r = best(RESOURCES, (x) => othersHold(state, p, x) * (need[x] ? 1.5 : 1));
-    if (othersHold(state, p, r) >= 3) return { type: 'monopoly', res: r };
+    if (othersHold(state, p, r) >= (isEasy(state, p) ? 1 : 3)) return { type: 'monopoly', res: r };
   }
   if (canPlayDev(state, p, 'plenty')) {
     const top = goals(state, p)[0];
@@ -244,14 +306,17 @@ function dealValue(state, p, get, give) {
   return v;
 }
 function answerTrade(state, p, q) {
-  const near = publicScore(state, q.from) >= state.target - 2;
-  const accept = !near && canAfford(state.players[p], q.get) && dealValue(state, p, q.give, q.get) > 0;
+  const lvl = levelOf(state, p);
+  // קל: מסכים כמעט לכל דבר. קשה: לא עוזר למוביל, ודורש רווח ברור
+  const near = lvl !== 'easy' && publicScore(state, q.from) >= state.target - (lvl === 'hard' ? 4 : 2);
+  const floor = { easy: -1.2, normal: 0, hard: 0.4 }[lvl];
+  const accept = !near && canAfford(state.players[p], q.get) && dealValue(state, p, q.give, q.get) > floor;
   return { type: 'answer', accept };
 }
 // הצעה אחת בתור לכל היותר, קלף תמורת קלף, ולא מיד אחרי סירוב
 function offerAction(state, p, top) {
   const pl = state.players[p];
-  if (!top || state.offers.turn === state.turn) return null;
+  if (!top || isEasy(state, p) || state.offers.turn === state.turn) return null;
   if (state.refused[p] !== null && state.turn - state.refused[p] <= state.players.length) return null;
   const need = missing(pl, top.cost);
   if (sumOf(need) < 1 || sumOf(need) > 2) return null;
@@ -262,14 +327,50 @@ function offerAction(state, p, top) {
   return canOffer(state, p, a.give, a.get) ? a : null;
 }
 
+// רמה קשה: אם פעולה אחת מספיקה לניצחון, עושים אותה מיד
+function winningMove(state, p, list) {
+  const pl = state.players[p];
+  const need = state.target - score(state, p);
+  if (need > 3) return null;
+  for (const g of list) {
+    if (!canAfford(pl, g.cost)) continue;
+    const t = g.action.type;
+    const gainPts = t === 'city' ? 1 : t === 'settlement' ? 1 + (expansionBonus(state, p, g.action.at) ? scenarioOf(state).islandBonus : 0) : 0;
+    if (gainPts >= need) return g.action;
+  }
+  return null;
+}
+function expansionBonus(state, p, v) {
+  const map = islandsOf(state);
+  return !ownIslands(state, p, null, map).has(islandAt(state, v, map));
+}
+// רמה קשה: לא מסיימים תור עם יותר מ-7 קלפים, כדי לא להפסיד חצי מהם ב-7
+function trimHand(state, p, top) {
+  const pl = state.players[p];
+  if (handSize(pl) <= 7) return null;
+  if (hasDev(state) && deckSize(state) && canAfford(pl, DEV_COST)) return { type: 'buyDev' };
+  const cost = top?.cost ?? {};
+  const give = RESOURCES.filter((r) => pl.res[r] - (cost[r] ?? 0) >= bankRate(state, p, r));
+  const get = best(RESOURCES.filter((r) => state.bank[r] > 0), (r) => (cost[r] ?? 0) - pl.res[r]);
+  if (!give.length || !get) return null;
+  const from = best(give.filter((r) => r !== get), (r) => pl.res[r]);
+  return from ? { type: 'bank', give: from, get } : null;
+}
+
 function mainAction(state, p) {
   const pl = state.players[p];
+  // רמה קלה, ומעט גם ברמה הרגילה: לפעמים פשוט מסיים את התור בלי לבנות
+  if (!isHard(state, p) && handSize(pl) <= 7 && chance(state, 'lazy') < (isEasy(state, p) ? 0.22 : 0.12)) return { type: 'end' };
   if (hasDev(state)) {
     const dev = devAction(state, p);
     if (dev) return dev;
   }
   const list = goals(state, p);
   const top = list[0];
+  if (isHard(state, p)) {
+    const win = winningMove(state, p, list);
+    if (win) return win;
+  }
   for (const g of list) {
     if (!canAfford(pl, g.cost)) continue;
     // לא מבזבזים קלפים שדרושים למטרה הראשית, אלא אם היד גדולה
@@ -288,6 +389,10 @@ function mainAction(state, p) {
       return { type: 'bank', give: best(give, (r) => pl.res[r]), get };
     }
   }
+  if (isHard(state, p)) {
+    const trim = trimHand(state, p, top);
+    if (trim) return trim;
+  }
   return { type: 'end' };
 }
 
@@ -296,7 +401,10 @@ export function chooseAction(state) {
   const q = state.queue[0];
   if (q?.kind === 'discard') return { type: 'discard', bag: pickDiscard(state, p, q.n) };
   if (q?.kind === 'gold') return { type: 'gold', bag: pickGold(state, p, q.n) };
-  if (q?.kind === 'steal') return { type: 'steal', victim: best(q.victims, (v) => publicScore(state, v)) };
+  if (q?.kind === 'steal') {
+    if (isEasy(state, p)) return { type: 'steal', victim: q.victims[Math.floor(chance(state, 'steal') * q.victims.length)] };
+    return { type: 'steal', victim: best(q.victims, (v) => publicScore(state, v)) };
+  }
   if (q?.kind === 'trade') return answerTrade(state, p, q);
   if (q?.kind === 'plenty') return { type: 'plentyPick', bag: pickGold(state, p, q.n) };
   if (q?.kind === 'freeEdge') return freeEdgeAction(state, p);

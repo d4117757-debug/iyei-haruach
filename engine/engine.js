@@ -9,6 +9,7 @@
 //   score(state, p) -> נקודות,
 //   hidden(state, p) -> נקודות מתוך score שהיריבים עוד לא רואים,
 //   bankRate(state, p, res) -> כמה קלפים זהים השחקן נותן לבנק תמורת אחד (נמלים),
+//   blocksEdge(state, edge, type) -> true אם אסור לבנות או להזיז לשם עכשיו (פיראט),
 //   on: { שם_אירוע(state, payload, emit) },
 // }
 import { buildTopology } from './hexgrid.js';
@@ -18,8 +19,12 @@ import base from './rules/base.js';
 import sea from './rules/sea.js';
 import dev from './rules/dev.js';
 import trade from './rules/trade.js';
+import pirate from './rules/pirate.js';
+import fog from './rules/fog.js';
 
-const registry = () => ({ base, sea, dev, trade }); // מודול חדש נרשם כאן
+// מודול חדש נרשם כאן. הרשימה נבנית רק בשימוש הראשון, כי המודולים והמנוע מייבאים זה את זה
+let REGISTRY = null;
+const registry = () => (REGISTRY ??= { base, sea, dev, trade, pirate, fog });
 export const modulesOf = (state) => state.modules.map((m) => registry()[m]);
 export const scenarioOf = (state) => SCENARIOS[state.scenarioId];
 
@@ -37,14 +42,17 @@ export function pieceTypes(state) {
   return modulesOf(state).flatMap((m) => Object.keys(m.pieces ?? {}));
 }
 
-export function createGame({ scenarioId, players, seed = (Math.random() * 2 ** 31) | 0 }) {
+// היעד קטן מעט כשיש יותר שחקנים, כי המקום על המפה מתחלק בין יותר ידיים
+export const targetFor = (scenario, n) => scenario.targetBy?.[n] ?? scenario.target;
+
+export function createGame({ scenarioId, players, seed = (Math.random() * 2 ** 31) | 0, target = null, stage = null }) {
   const scenario = SCENARIOS[scenarioId];
   const state = {
-    version: 1, scenarioId, modules: [...scenario.modules], rng: seed, target: scenario.target,
+    version: 1, scenarioId, modules: [...scenario.modules], rng: seed, target: target ?? targetFor(scenario, players.length), stage,
     hexes: null, vertices: {}, edges: {},
     bank: Object.fromEntries(RESOURCES.map((r) => [r, 19])),
     players: players.map((p, i) => ({
-      id: i, name: p.name, color: p.color, kind: p.kind,
+      id: i, name: p.name, color: p.color, kind: p.kind, level: p.level ?? 'normal', face: p.face ?? null,
       res: Object.fromEntries(RESOURCES.map((r) => [r, 0])), left: {},
     })),
     current: 0, turn: 0, phase: 'setup', queue: [], dice: null, winner: null,

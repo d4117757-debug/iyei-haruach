@@ -58,6 +58,11 @@ function updateArmy(state, emit) {
   if (holder !== before) emit('army', { p: holder, n: max });
 }
 
+function afterKnight(state) {
+  if (state.afterKnight === 'roll') state.phase = 'roll';
+  state.afterKnight = null;
+}
+
 export default {
   id: 'dev',
   init(state) {
@@ -74,10 +79,8 @@ export default {
   hidden: (state, p) => pointCards(state, p),
   on: {
     // השודד זז אחרי אביר: אם האביר הופעל לפני ההטלה, חוזרים להטלה
-    robber(state) {
-      if (state.afterKnight === 'roll') state.phase = 'roll';
-      state.afterKnight = null;
-    },
+    robber: afterKnight,
+    pirate: afterKnight,
   },
   actions: {
     buyDev: {

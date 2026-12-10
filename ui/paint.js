@@ -1,6 +1,7 @@
 // ציור האריחים והים. הכול מצויר בקוד על קנבס, פעם אחת לכל משחק, ולכן המשחק זורם גם בטאבלט פשוט.
 import { nextRandom } from '../engine/rng.js';
 import { isLand } from '../engine/board.js';
+import { scenarioOf } from '../engine/engine.js';
 
 export const R = 100;          // גודל משושה ביחידות עולם
 export const SQ = 0.86;        // כיווץ אנכי: מבט ממעל בזווית קלה
@@ -9,10 +10,13 @@ export const TOKEN_DY = 14;
 const INK = 'rgba(70,44,24,.82)';
 
 export function bounds(state, topo) {
-  const c = Object.values(state.hexes).filter(isLand).map((h) => px(topo.hexes[h.id]));
+  // אזור הערפל נספר כולו, גם אחרי שהתגלה, כדי שהמפה לא תקפוץ. במשחק עם פיראט נשאר מעט יותר ים בשוליים
+  const zone = scenarioOf(state).fog ?? [];
+  const c = Object.values(state.hexes).filter((h) => isLand(h) || zone.includes(h.region)).map((h) => px(topo.hexes[h.id]));
   const xs = c.map((p) => p.x), ys = c.map((p) => p.y);
-  const x = Math.min(...xs) - 175, y = Math.min(...ys) - 165;
-  return { x, y, w: Math.max(...xs) + 175 - x, h: Math.max(...ys) + 165 - y };
+  const mx = state.modules.includes('pirate') ? 205 : 175, my = state.modules.includes('pirate') ? 185 : 165;
+  const x = Math.min(...xs) - mx, y = Math.min(...ys) - my;
+  return { x, y, w: Math.max(...xs) + mx - x, h: Math.max(...ys) + my - y };
 }
 
 const CORNERS = [[0, -1], [0.866, -0.5], [0.866, 0.5], [0, 1], [-0.866, 0.5], [-0.866, -0.5]];
@@ -194,6 +198,7 @@ export async function loadTerrainArt() {
   await Promise.all([
     ...TERRAIN_ART.map(async (name) => { const img = await load(`../assets/art/terrain/${name}.jpg`); if (img) art[name] = img; }),
     load('../assets/art/title.jpg').then((img) => { titleImg = img; }),
+    load('../assets/art/terrain/fog.jpg').then((img) => { if (img) art.fog = img; }),
   ]);
 }
 function artTile(c, h, x, y) {
@@ -206,7 +211,30 @@ function artTile(c, h, x, y) {
   return true;
 }
 
+// אריח מוסתר: ענן ערפל מעל הים. עם התמונה אם נטענה, ואחרת כתמים בהירים מצוירים
+function fogTile(c, h, x, y) {
+  const rnd = rndOf(seedOf(h));
+  c.save();
+  hexPath(c, x, y, 0.985, rnd, 7); c.clip();
+  const img = art.fog;
+  if (img?.complete && img.naturalWidth) {
+    // כל אריח מקבל חלק אחר של התמונה, כדי שהערפל לא ייראה כמו חותמת שחוזרת
+    const k = 0.5, sw = img.naturalWidth * k, sh = img.naturalHeight * k;
+    c.drawImage(img, rnd() * (img.naturalWidth - sw), rnd() * (img.naturalHeight - sh), sw, sh, x - R, y - R * SQ, 2 * R, 2 * R * SQ);
+  } else {
+    c.fillStyle = '#c9dbe4'; c.fillRect(x - R, y - R, 2 * R, 2 * R);
+    for (let i = 0; i < 16; i++) {
+      c.beginPath(); c.ellipse(x + (rnd() - 0.5) * 170, y + (rnd() - 0.5) * 150, 30 + rnd() * 34, 18 + rnd() * 20, 0, 0, 7);
+      c.fillStyle = `rgba(255,255,255,${0.35 + rnd() * 0.4})`; c.fill();
+    }
+  }
+  c.restore();
+  hexPath(c, x, y, 0.985, rndOf(seedOf(h)), 7);
+  c.strokeStyle = 'rgba(255,255,255,.6)'; c.lineWidth = 5; c.lineJoin = 'round'; c.stroke();
+}
+
 export function paintLand(c, state, topo) {
+  for (const h of Object.values(state.hexes)) if (h.terrain === 'fog') { const p = px(topo.hexes[h.id]); fogTile(c, h, p.x, p.y); }
   const land = Object.values(state.hexes).filter(isLand).map((h) => ({ h, ...px(topo.hexes[h.id]) })).sort((a, b) => a.y - b.y);
   // מים רדודים, קצף, מצוק חול וחוף. כל שכבה אטומה בקנבס צדדי ואז שקופה, כדי שאריחים שכנים לא יוכפלו
   const tmp = document.createElement('canvas'); tmp.width = c.canvas.width; tmp.height = c.canvas.height;

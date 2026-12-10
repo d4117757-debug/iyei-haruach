@@ -22,10 +22,11 @@ export default {
     b: { terrains: ['gold', 'pasture'], numbers: [3, 10] },
     c: { terrains: ['gold', 'forest'], numbers: [5, 9] },
   },
-  modules: ['base', 'sea', 'dev', 'trade'],
+  modules: ['base', 'sea', 'dev', 'trade', 'pirate'],
   // נמלים לכל אזור: any = 3 תמורת 1, שם משאב = 2 תמורת 1. המיקום מוגרל בכל משחק
   ports: { M: ['any', 'any', 'any', 'wood', 'brick', 'sheep', 'grain', 'ore'] },
   islandBonus: 2,
   target: 14,
-  players: [2, 2],
+  targetBy: { 3: 13, 4: 12 },
+  players: [2, 4],
 };

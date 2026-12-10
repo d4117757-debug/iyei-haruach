@@ -18,7 +18,7 @@ export default {
     b: { terrains: ['pasture', 'forest', 'desert'], numbers: [3, 11] },
     c: { terrains: ['fields', 'mountains', 'gold'], numbers: [5, 6, 9] },
   },
-  modules: ['base', 'sea', 'dev', 'trade'],
+  modules: ['base', 'sea', 'dev', 'trade', 'pirate'],
   ports: { a: ['any'], d: ['ore'], b: ['sheep'], c: ['grain'] },
   islandBonus: 2,
   target: 10,

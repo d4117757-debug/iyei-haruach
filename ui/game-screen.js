@@ -1,5 +1,5 @@
 // מסך המשחק: מחבר בין המנוע, הלוח, הכפתורים והיריב הממוחשב.
-import { apply, actorOf, score, publicScore, pieceDef } from '../engine/engine.js';
+import { apply, actorOf, score, publicScore, pieceDef, topoOf } from '../engine/engine.js';
 import { RESOURCES } from '../engine/board.js';
 import { canAfford, missing, handSize } from '../engine/helpers.js';
 import { edgeSpots, settlementSpots } from '../engine/network.js';
@@ -7,33 +7,40 @@ import { setupStep, setupEdgeSpots, robberSpots, bankRate, inMain } from '../eng
 import { movableShips, shipTargets } from '../engine/rules/sea.js';
 import { hasTrade, offersLeftFor } from '../engine/rules/trade.js';
 import { hasDev, canBuyDev, canPlayDev, freeTypes, devCount, DEV_COST, PLAYABLE } from '../engine/rules/dev.js';
+import { hasPirate, pirateSpots } from '../engine/rules/pirate.js';
+import { stageById, starsFor, roundsOf } from '../scenarios/campaign.js';
 import { chooseAction } from '../ai/ai.js';
 import { T, bagText } from '../text/he.js';
 import { BoardView, ms, run } from './board-view.js';
-import { resIcon, pieceIcon, COLORS } from './pieces.js';
-import { pickBag, tradeDialog, offerDialog, devDialog, openDialog, helpDialog } from './dialogs.js';
-import { saveGame, clearSave } from './storage.js';
+import { resIcon, pieceIcon, COLORS, STAT, face, stars3 } from './pieces.js';
+import { pickBag, tradeDialog, offerDialog, devDialog, openDialog, helpDialog, soundRows, bindSound, challengeList } from './dialogs.js';
+import { saveGame, clearSave, saveStars } from './storage.js';
+import { sfx } from './sound.js';
 
 const BUILD = ['road', 'ship', 'settlement', 'city'];
-const wait = (n) => new Promise((r) => setTimeout(r, ms(n)));
 const PIPS = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
 const die = (n) => Array.from({ length: 9 }, (_, i) => `<i${PIPS[n].includes(i) ? ' class="on"' : ''}></i>`).join('');
 
-export function gameScreen(root, first, { onHome, onAgain }) {
+export function gameScreen(root, first, { onHome, onAgain, onCampaign = null, onNext = null }) {
   let state = first, mode = null, moveFrom = null, busy = false, alive = true, dialog = null, toastTimer;
   const me = state.players.findIndex((p) => p.kind === 'human');
   const myColor = COLORS[state.players[me].color];
   const name = (p) => state.players[p].name;
   const dev = hasDev(state); // משחק שמור מגרסה ישנה ממשיך בלי קלפי פיתוח
   const trade = hasTrade(state); // וגם בלי נמלים ומסחר
-  const rival = state.players.findIndex((p) => p.kind !== 'human');
+  const rivals = state.players.filter((p) => p.kind !== 'human').map((p) => p.id);
+  const many = state.players.length > 2; // יותר מיריב אחד: לוח ניקוד צפוף, ותורות היריבים רצים מהר יותר
+  const pirate = hasPirate(state);
+  const stage = stageById(state.stage);
+  let fogShown = Object.keys(state.fog ?? {}).length; // כמה אריחים מוסתרים מצוירים כרגע על המפה
+  const wait = (n) => new Promise((r) => setTimeout(r, ms(n) * (many && actorOf(state) !== me ? 0.6 : 1)));
   const TOOLS = [...BUILD, 'moveShip', 'bank', ...(dev ? ['dev'] : [])];
   const costOf = (t) => (t === 'dev' ? DEV_COST : pieceDef(state, t).cost);
   const costIcons = (t) => Object.entries(costOf(t)).map(([r, n]) => resIcon(r).repeat(n)).join('');
   const shown = (p) => (p === me ? score(state, p) : publicScore(state, p));
   const freeQueue = () => state.queue[0]?.kind === 'freeEdge' && state.queue[0].p === me;
 
-  root.innerHTML = `<section class="game">
+  root.innerHTML = `<section class="game${many ? ' many' : ''}">
     <div class="board"></div>
     <header><button class="round" data-menu aria-label="תפריט">☰</button><div class="banner" role="status"></div></header>
     <aside class="players"></aside>
@@ -58,12 +65,19 @@ export function gameScreen(root, first, { onHome, onAgain }) {
   // ---------- ציור ----------
   function drawHud() {
     const actor = actorOf(state);
-    $('.players').innerHTML = state.players.map((p) => `<div class="player${actor === p.id ? ' on' : ''}" data-p="${p.id}" style="--c:${COLORS[p.color]}">
-      <div class="vp"><b>${shown(p.id)}</b><small>/${state.target}</small></div><div class="who">${p.name}</div>
+    const chip = (icon, n, on) => `<span class="chip${on ? ' star' : ''}">${icon}<b>${n}</b></span>`;
+    const level = (p) => (p.kind === 'human' ? '' : `<small class="lvl">${T.level[p.level ?? 'normal']}</small>`);
+    const head = (p) => `<div class="phead">${face(p)}<div class="who">${p.name}${level(p)}</div><div class="vp"><b>${shown(p.id)}</b><small>/${state.target}</small></div></div>`;
+    $('.players').classList.toggle('many', many);
+    $('.players').innerHTML = many ? state.players.map((p) => `<div class="player${actor === p.id ? ' on' : ''}" data-p="${p.id}" style="--c:${COLORS[p.color]}">
+      ${head(p)}<div class="chips">${chip(STAT.cards, handSize(p))}${chip(STAT.route, state.longest.lens[p.id], state.longest.p === p.id)}
+      ${chip(STAT.isles, state.discovered[p.id].length)}${dev ? chip(STAT.knights, state.knights[p.id], state.army === p.id) + chip(STAT.dev, devCount(state, p.id)) : ''}</div></div>`).join('')
+    : state.players.map((p) => `<div class="player${actor === p.id ? ' on' : ''}" data-p="${p.id}" style="--c:${COLORS[p.color]}">
+      ${head(p)}
       <div class="stats"><span>${T.cards}<b>${handSize(p)}</b></span>
       <span class="${state.longest.p === p.id ? 'star' : ''}">${T.route}<b>${state.longest.lens[p.id]}</b></span>
       <span>${T.isles}<b>${state.discovered[p.id].length}</b></span>${dev ? `
-      <span class="${state.army === p.id ? 'star' : ''}">${T.knights}<b>${state.knights[p.id]}</b></span>
+      <span class="${state.army === p.id ? 'star' : ''}">${T.knights}${state.army === p.id ? '<img class="armyart" src="assets/art/army.png" alt="">' : ''}<b>${state.knights[p.id]}</b></span>
       <span>${T.devHeld}<b>${devCount(state, p.id)}</b></span>` : ''}</div></div>`).join('');
     $('.hand').innerHTML = RESOURCES.map((r) => {
       const n = state.players[me].res[r];
@@ -128,15 +142,25 @@ export function gameScreen(root, first, { onHome, onAgain }) {
     else if (state.phase === 'setup') askSetup();
     else if (state.phase === 'robber') {
       mode = null;
-      banner(state.afterKnight ? T.ask.knight : T.ask.robber);
-      view.setTargets(robberSpots(state).map((id) => ({ kind: 'hex', id })), {
-        onSelect: () => banner(T.ask.confirm), onPick: (at) => act({ type: 'robber', at }),
+      const sea = pirate ? pirateTargets() : [];
+      banner(sea.length ? (state.afterKnight ? T.ask.knightPirate : T.ask.robberPirate) : state.afterKnight ? T.ask.knight : T.ask.robber);
+      view.setTargets([...robberSpots(state).map((id) => ({ kind: 'hex', id })), ...sea.map((id) => ({ kind: 'hex', id, small: true }))], {
+        onSelect: () => banner(T.ask.confirm), onPick: (at) => act({ type: sea.includes(at) ? 'pirate' : 'robber', at }),
       });
     } else if (state.phase === 'roll') { mode = null; banner(T.ask.roll); }
     else if (mode === 'moveShip') askMoveShip();
     else if (mode) { banner(T.ask[mode]); offer(mode); }
     else banner(T.ask.main);
     drawHud();
+  }
+  // משבצות ים שמוצעות לפיראט: רק כאלה שיש לידן ספינה או יישוב של יריב, כדי שהמסך לא יתמלא בסימונים.
+  // אם אין כאלה והפיראט חוסם ספינה שלי, מוצעות כל המשבצות, כדי שאפשר יהיה להרחיק אותו
+  function pirateTargets() {
+    const topo = topoOf(state), all = pirateSpots(state);
+    const rival = (x) => x && x.p !== me;
+    const hurts = all.filter((h) => topo.hexes[h].edges.some((e) => rival(state.edges[e])) || topo.hexes[h].vertices.some((v) => rival(state.vertices[v])));
+    const blocked = state.pirate && topo.hexes[state.pirate].edges.some((e) => state.edges[e]?.p === me);
+    return hurts.length || !blocked ? hurts : all;
   }
   function askQueue(q) {
     banner(T.say.turn(name(state.current)));
@@ -224,6 +248,7 @@ export function gameScreen(root, first, { onHome, onAgain }) {
     const parts = ev.gains.map((g, p) => [p, bagText(g)]).filter(([, t]) => t);
     if (ev.number) view.flash(Object.values(state.hexes).filter((h) => h.number === ev.number && h.id !== state.robber).map((h) => h.id));
     if (ev.short.length) toast(T.say.short(ev.short.map((r) => T.res[r]).join(', ')));
+    if (ev.gains[me] && bagText(ev.gains[me])) sfx('gain');
     if (parts.length) banner(parts.map(([p, t]) => T.say.got(name(p), t)).join('  ·  '));
     else if (ev.number && !state.queue.length) banner(T.say.nothing(ev.number));
     await Promise.all(ev.from.flatMap((f) => Array.from({ length: f.n }, async (_, i) => {
@@ -238,34 +263,46 @@ export function gameScreen(root, first, { onHome, onAgain }) {
   async function play(ev) {
     const who = ev.p === undefined || ev.p === null ? '' : name(ev.p);
     switch (ev.type) {
-      case 'rolled': await rollDice(ev.dice); if (alive) banner(T.say.rolled(who, ev.dice[0] + ev.dice[1])); break;
+      case 'rolled': sfx('dice'); await rollDice(ev.dice); if (alive) banner(T.say.rolled(who, ev.dice[0] + ev.dice[1])); break;
       case 'produced': await showProduction(ev); break;
-      case 'built': banner(T.say.built(who, T.piece[ev.piece])); await view.pop(ev.at); break;
-      case 'moved': banner(T.say.moved(who)); await view.slide(ev.to, 'edge', ev.from, ev.to); break;
-      case 'robber': banner(T.say.robber(who)); await view.slide('robber', 'hex', ev.from, ev.to); break;
+      case 'built': sfx(ev.piece); banner(T.say.built(who, T.piece[ev.piece])); await view.pop(ev.at); break;
+      case 'moved': sfx('move'); banner(T.say.moved(who)); await view.slide(ev.to, 'edge', ev.from, ev.to); break;
+      case 'robber': sfx('robber'); banner(T.say.robber(who));
+        await (ev.from ? view.slide('robber', 'hex', ev.from, ev.to) : view.pop('robber')); break;
+      case 'pirate': sfx('pirate'); banner(T.say.pirate(who));
+        await (ev.from ? view.slide('pirate', 'hex', ev.from, ev.to) : view.pop('pirate')); break;
+      case 'revealed':
+        // האריח נחשף: מציירים את המפה מחדש עם השטח האמיתי
+        sfx('reveal');
+        if (fogShown !== Object.keys(state.fog).length) { fogShown = Object.keys(state.fog).length; view.setup(state); view.render(state); }
+        banner(T.say.revealed(who, T.terrain[ev.terrain], ev.number)); view.flash([ev.hex]); await wait(900); break;
+      case 'found':
+        if (ev.p === me) toast(T.say.found(T.res[ev.res]));
+        await fly(ev.res, view.toScreen(view.pos('hex', ev.hex)), seat(ev.p, ev.res)); drawHud(); break;
       case 'stolen':
         // בין שני יריבים לא מגלים איזה קלף נלקח
-        if (ev.p === me) toast(T.say.stole(T.res[ev.res]));
-        else if (ev.victim === me) toast(T.say.stolen(T.res[ev.res]));
+        if (ev.p === me) toast(T.say.stole(T.res[ev.res], name(ev.victim)));
+        else if (ev.victim === me) toast(T.say.stolen(T.res[ev.res], who));
+        if (ev.p === me || ev.victim === me) sfx('steal');
         if (ev.p === me || ev.victim === me) await fly(ev.res, middle(seat(ev.victim, ev.res)), seat(ev.p, ev.res));
         break;
-      case 'discarded': toast(T.say.discarded(who, ev.n)); await wait(500); break;
-      case 'goldTaken': banner(T.say.got(who, bagText(ev.bag))); await wait(600); break;
-      case 'traded': banner(T.say.traded(who, ev.n, T.res[ev.give], T.res[ev.get])); await wait(800); break;
-      case 'island': toast(T.say.island(who, ev.bonus), 4200); await wait(900); break;
-      case 'offered': banner(T.say.offered(who)); await wait(ev.p === me ? 300 : 700); break;
-      case 'tradeRefused': toast(T.say.tradeRefused(who)); await wait(700); break;
-      case 'tradeDone': banner(T.say.tradeDone(who, bagText(ev.give), bagText(ev.get))); drawHud(); await wait(1000); break;
+      case 'discarded': sfx('discard'); toast(T.say.discarded(who, ev.n)); await wait(500); break;
+      case 'goldTaken': sfx('coin'); banner(T.say.got(who, bagText(ev.bag))); await wait(600); break;
+      case 'traded': sfx('coin'); banner(T.say.traded(who, ev.n, T.res[ev.give], T.res[ev.get])); await wait(800); break;
+      case 'island': sfx('fanfare'); toast(T.say.island(who, ev.bonus), 4200); await wait(900); break;
+      case 'offered': sfx('offer'); banner(T.say.offered(who)); await wait(ev.p === me ? 300 : 700); break;
+      case 'tradeRefused': sfx('refuse'); toast(T.say.tradeRefused(who)); await wait(700); break;
+      case 'tradeDone': sfx('coin'); banner(T.say.tradeDone(who, bagText(ev.give), bagText(ev.get))); drawHud(); await wait(1000); break;
       case 'devBought':
-        banner(T.say.devBought(who));
+        sfx('card'); banner(T.say.devBought(who));
         if (ev.p === me) toast(T.say.devGot(T.devCard[ev.card].name));
         await wait(600); break;
-      case 'devPlayed': banner(T.say.devPlayed(who, T.devCard[ev.card].name)); await wait(800); break;
-      case 'army': if (ev.p !== null) toast(T.say.army(who, ev.n), 4200); await wait(700); break;
+      case 'devPlayed': sfx('play'); banner(T.say.devPlayed(who, T.devCard[ev.card].name)); await wait(800); break;
+      case 'army': if (ev.p !== null) { sfx('fanfare'); toast(T.say.army(who, ev.n), 4200); } await wait(700); break;
       case 'plentyTaken': banner(T.say.got(who, bagText(ev.bag))); await wait(600); break;
       case 'monopoly': banner(T.say.monopoly(who, ev.n, T.res[ev.res])); await wait(900); break;
-      case 'longest': toast(ev.p === null ? T.say.longestLost : T.say.longest(who, ev.len), 4200); await wait(700); break;
-      case 'turn': banner(T.say.turn(who)); break;
+      case 'longest': if (ev.p !== null) sfx('fanfare'); toast(ev.p === null ? T.say.longestLost : T.say.longest(who, ev.len), 4200); await wait(700); break;
+      case 'turn': if (ev.p === me) sfx('turn'); banner(T.say.turn(who)); break;
       default:
     }
   }
@@ -277,7 +314,9 @@ export function gameScreen(root, first, { onHome, onAgain }) {
     view.clearTargets();
     const result = apply(state, action);
     state = result.state;
-    if (state.winner === null) saveGame(state); else clearSave();
+    // נשמר מיד אחרי כל פעולה, עוד לפני ההנפשות. גם הכוכבים של השלב: מי שסוגר את המשחק ברגע הניצחון לא מפסיד אותם
+    if (state.winner === null) saveGame(state);
+    else { clearSave(); if (stage) saveStars(stage.id, starsFor(state, me, stage)); }
     view.render(state);
     if (action.type === 'roll') $('.turn').disabled = true; else drawHud();
     for (const ev of result.events) {
@@ -291,17 +330,27 @@ export function gameScreen(root, first, { onHome, onAgain }) {
     drawHud();
     if (state.winner !== null) { finish(); return; }
     if (actorOf(state) === me) { prompt(); return; }
-    setTimeout(() => { if (alive && !busy) act(chooseAction(state)); }, ms(650));
+    setTimeout(() => { if (alive && !busy) act(chooseAction(state)); }, ms(many ? 380 : 650));
   }
   function finish() {
-    const text = state.winner === me ? T.winMe : T.winRival(name(state.winner));
+    const won = state.winner === me;
+    const text = won ? T.winMe : T.winRival(name(state.winner));
     banner(text);
-    dialog = openDialog(`<h1>${text}</h1><h3>${T.finalScore}</h3>
-      <table>${state.players.map((p) => `<tr><td>${p.name}</td><td><b>${score(state, p.id)}</b></td></tr>`).join('')}</table>
-      <div class="row"><button class="btn" data-home>${T.menu.home}</button><button class="btn main" data-again>${T.again}</button></div>`);
+    sfx(won ? 'win' : 'lose');
+    // במסע המשימות: כוכבים על הניצחון ועל האתגרים. הם כבר נשמרו בטאבלט ברגע הניצחון
+    const got = stage ? starsFor(state, me, stage) : null;
+    const order = [...state.players].sort((a, b) => score(state, b.id) - score(state, a.id));
+    dialog = openDialog(`<h1>${stage && won ? T.stageWon : text}</h1>${stage ? `<div class="bigstars">${stars3(got)}</div>${challengeList(stage, got)}` : ''}
+      <h3>${T.finalScore} · ${T.roundsPlayed(roundsOf(state))}</h3>
+      <table>${order.map((p) => `<tr><td>${face(p)}</td><td>${p.name}</td><td><b>${score(state, p.id)}</b></td></tr>`).join('')}</table>
+      <div class="row"><button class="btn" data-home>${stage ? T.menu.toCampaign : T.menu.home}</button>
+      <button class="btn${stage && won && onNext ? '' : ' main'}" data-again>${stage ? T.menu.retry : T.again}</button>
+      ${stage && won && onNext ? `<button class="btn main" data-next>${T.menu.next}</button>` : ''}</div>`);
+    if (stage && won) setTimeout(() => sfx('star'), 1500);
     dialog.el.addEventListener('click', (e) => {
-      if (e.target.closest('[data-home]')) leave(onHome);
+      if (e.target.closest('[data-home]')) leave(stage && onCampaign ? onCampaign : onHome);
       else if (e.target.closest('[data-again]')) leave(onAgain);
+      else if (e.target.closest('[data-next]')) leave(onNext);
     });
   }
   function leave(then) {
@@ -337,13 +386,13 @@ export function gameScreen(root, first, { onHome, onAgain }) {
       return;
     }
     const no = whyNot(t);
-    if (no) { toast(no); return; }
+    if (no) { sfx('no'); toast(no); return; }
     moveFrom = null;
     if (t === 'bank') {
       mode = null;
       prompt();
       dialog = tradeDialog(state, me, (r) => bankRate(state, me, r),
-        trade && rival >= 0 ? { name: name(rival), left: offersLeftFor(state, me) } : null,
+        trade && rivals.length ? { name: rivals.length === 1 ? name(rivals[0]) : null, left: offersLeftFor(state, me) } : null,
         { onBank: (give, get) => act({ type: 'bank', give, get }), onOffer: (give, get) => act({ type: 'offer', give, get }) });
       return;
     }
@@ -351,8 +400,10 @@ export function gameScreen(root, first, { onHome, onAgain }) {
     prompt();
   });
   $('[data-menu]').addEventListener('click', () => {
-    const d = openDialog(`<h2>${T.title}</h2><div class="col"><button class="btn main" data-close>${T.menu.continue}</button>
-      <button class="btn" data-help>${T.menu.help}</button><button class="btn" data-home>${T.menu.home}</button></div>`, { closable: true });
+    const d = openDialog(`<h2>${stage ? T.stages[stage.id].name : T.title}</h2>${stage ? challengeList(stage, [false, false, false]) : ''}
+      <div class="col"><button class="btn main" data-close>${T.menu.continue}</button>
+      <button class="btn" data-help>${T.menu.help}</button><button class="btn" data-home>${T.menu.home}</button></div>${soundRows()}`, { closable: true });
+    bindSound(d);
     d.el.addEventListener('click', (e) => {
       if (e.target.closest('[data-help]')) { d.close(); helpDialog(); }
       else if (e.target.closest('[data-home]')) { d.close(); leave(onHome); }

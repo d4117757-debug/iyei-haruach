@@ -1,7 +1,7 @@
 // חיבורים: איפה מותר לבנות, והמסלול הארוך ביותר. דרך וספינה מתחברות רק דרך יישוב או עיר של אותו שחקן.
 import { isLand } from './board.js';
 import { otherEnd } from './hexgrid.js';
-import { topoOf, scenarioOf } from './engine.js';
+import { topoOf, scenarioOf, modulesOf } from './engine.js';
 
 export const edgeFits = (state, edge, type) =>
   edge.hexes.some((h) => (type === 'road' ? isLand(state.hexes[h]) : state.hexes[h].terrain === 'sea'));
@@ -18,10 +18,15 @@ export function connects(state, edge, type, p, ignore = null) {
   });
 }
 
+// מודול חוקים יכול לחסום קצה (הפיראט חוסם ספינות סביבו)
+export const edgeBlocked = (state, e, type) => modulesOf(state).some((m) => m.blocksEdge?.(state, e, type));
+
 export function edgeSpots(state, p, type, { ignore = null } = {}) {
   const topo = topoOf(state);
+  const blockers = modulesOf(state).filter((m) => m.blocksEdge);
   return Object.values(topo.edges)
-    .filter((e) => !state.edges[e.id] && edgeFits(state, e, type) && connects(state, e, type, p, ignore))
+    .filter((e) => !state.edges[e.id] && edgeFits(state, e, type) && connects(state, e, type, p, ignore)
+      && !blockers.some((m) => m.blocksEdge(state, e.id, type)))
     .map((e) => e.id);
 }
 

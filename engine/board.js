@@ -4,7 +4,7 @@ import { shuffle } from './rng.js';
 
 export const RESOURCES = ['wood', 'brick', 'sheep', 'grain', 'ore'];
 export const PRODUCES = { forest: 'wood', hills: 'brick', pasture: 'sheep', fields: 'grain', mountains: 'ore', gold: 'gold' };
-export const isLand = (h) => !!h && h.terrain !== 'sea';
+export const isLand = (h) => !!h && h.terrain !== 'sea' && h.terrain !== 'fog';
 const isHot = (n) => n === 6 || n === 8;
 
 export function parseLayout(layout) {

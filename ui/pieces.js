@@ -35,6 +35,10 @@ export function road(col, a, b) {
   return `<g transform="rotate(${ang.toFixed(2)})"><rect x="${(-L / 2).toFixed(1)}" y="${(h * 0.2).toFixed(1)}" width="${L.toFixed(1)}" height="${(h * 0.5).toFixed(1)}" rx="3" fill="${col}" stroke="#46301e" stroke-width="1.6"/>`
     + img('road', (-L / 2).toFixed(1), (-h / 2).toFixed(1), L.toFixed(1), h.toFixed(1)) + '</g>';
 }
+// ספינת הפיראטים, והסימן שעל אריח מוסתר בערפל
+export const pirate = () => '<ellipse cx="2" cy="24" rx="38" ry="11" fill="rgba(10,30,50,.4)"/>' + img('pirate', -52, -66, 104, 104);
+export const fogMark = () => '<ellipse cx="0" cy="0" rx="24" ry="21" fill="rgba(255,255,255,.82)" stroke="#7d97a8" stroke-width="2.4"/>'
+  + '<text x="0" y="11" text-anchor="middle" font-family="Assistant" font-weight="700" font-size="32" fill="#55707f">?</text>';
 export const robber = () => '<ellipse cx="3" cy="17" rx="24" ry="8" fill="rgba(30,20,10,.35)"/>' + img('robber', -24, -24, 48, 42);
 
 export function token(n) {
@@ -45,16 +49,13 @@ export function token(n) {
   return s;
 }
 
-// נמל: עיגול עם היחס. נמל של משאב מציג גם את סמל המשאב
+// נמל: מזח עץ, ומתחתיו שלט עם היחס. נמל של משאב מציג גם את סמל המשאב
 export function port(kind) {
-  const text = (t, y, size) => `<text x="0" y="${y}" text-anchor="middle" font-family="Assistant" font-weight="700" font-size="${size}" fill="#4a3220">${t}</text>`;
-  const body = '<ellipse cx="0" cy="5" rx="29" ry="25" fill="#6d4a2a"/><ellipse cx="0" cy="0" rx="29" ry="25" fill="#fff6df" stroke="#6d4a2a" stroke-width="2.4"/>';
-  return kind === 'any' ? body + text('3:1', 8, 24) : body + img(RES_FILE[kind], -13, -23, 26, 26) + text('2:1', 18, 17);
+  const sign = '<rect x="-31" y="13" width="62" height="27" rx="13.5" fill="#fff6df" stroke="#6d4a2a" stroke-width="2.4"/>';
+  const text = (t, x) => `<text x="${x}" y="33.5" text-anchor="middle" font-family="Assistant" font-weight="700" font-size="19" fill="#4a3220">${t}</text>`;
+  return '<ellipse cx="2" cy="6" rx="40" ry="14" fill="rgba(20,60,90,.3)"/>' + img('port', -41, -46, 82, 64) + sign
+    + (kind === 'any' ? text('3:1', 0) : img(RES_FILE[kind], -27, 15.5, 22, 22) + text('2:1', 9));
 }
-// קלף פיתוח: קלף עם כוכב בצבע השחקן
-const devCard = (col) => '<rect x="-17" y="-25" width="38" height="54" rx="6" fill="#d8bf8a" stroke="#46301e" stroke-width="2.2"/>'
-  + '<rect x="-22" y="-29" width="38" height="54" rx="6" fill="#fbf0d2" stroke="#46301e" stroke-width="2.2"/>'
-  + P('M-3,-15 L2.3,-4.3 L14,-2.6 L5.5,5.6 L7.5,17.3 L-3,11.8 L-13.5,17.3 L-11.5,5.6 L-20,-2.6 L-8.3,-4.3Z', col);
 
 const RES_FILE = { wood: 'res-wood', brick: 'res-brick', sheep: 'res-wool', grain: 'res-grain', ore: 'res-ore' };
 export const resIcon = (r) => `<svg viewBox="0 0 48 48" class="ri">${img(RES_FILE[r], 0, 0, 48, 48)}</svg>`;
@@ -63,6 +64,22 @@ export const pieceIcon = (type, col) => {
     road: ['-42 -32 84 70', road(col, { x: -80, y: 42 }, { x: 80, y: -42 })],
     moveShip: ['-50 -66 110 100', ship(col) + P('M-46,-40 Q-30,-62 -6,-62 M-46,-40 L-46,-54 M-46,-40 L-32,-42', 'none', 'stroke="#46301e" stroke-width="6" stroke-linecap="round"')],
     bank: ['0 0 48 48', img('bank', 0, 0, 48, 48)],
-    dev: ['-30 -34 60 68', devCard(col)] }[type];
+    dev: ['0 0 48 48', img('dev', 0, 0, 48, 48)] }[type];
   return `<svg viewBox="${g[0]}" class="pi">${g[1]}</svg>`;
+};
+
+// ---------- סמלים קטנים ללוח הניקוד, כוכבים ופני היריבים ----------
+const STAR = 'M12,1.8 L15.1,8.6 L22.4,9.4 L16.9,14.4 L18.5,21.7 L12,18 L5.5,21.7 L7.1,14.4 L1.6,9.4 L8.9,8.6Z';
+export const star = (on) => `<svg viewBox="0 0 24 24" class="star3${on ? ' on' : ''}"><path d="${STAR}"/></svg>`;
+export const stars3 = (list) => list.map(star).join('');
+// לשחקן עצמו, וליריב ממשחק שמור ישן בלי תמונה, מצוירת ספינה בצבע שלו. כך בכל שורה יש תמונה והשורות מיושרות
+export const face = (p) => (p.face ? `<img class="face" src="assets/art/${p.face}.png" alt="">`
+  : `<svg class="face" viewBox="-46 -62 92 92">${ship(COLORS[p.color] ?? COLORS.red)}</svg>`);
+const mini = (body) => `<svg viewBox="0 0 24 24" class="si">${body}</svg>`;
+export const STAT = {
+  cards: mini('<rect x="3.5" y="5" width="11" height="15" rx="2" fill="#fff6df" stroke="#46301e" stroke-width="1.8" transform="rotate(-10 9 12)"/><rect x="9.5" y="4" width="11" height="15" rx="2" fill="#ecd7a6" stroke="#46301e" stroke-width="1.8" transform="rotate(8 15 12)"/>'),
+  route: mini('<path d="M3,19 C8,19 7,12 12,12 S16,5 21,5" fill="none" stroke="#46301e" stroke-width="4.6" stroke-linecap="round"/><path d="M3,19 C8,19 7,12 12,12 S16,5 21,5" fill="none" stroke="#c79a5f" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="2.5 3"/>'),
+  isles: mini('<ellipse cx="12" cy="17" rx="9.5" ry="3.6" fill="#f0dfae" stroke="#46301e" stroke-width="1.6"/><path d="M12,16 L12,7" stroke="#6d4a2a" stroke-width="2" stroke-linecap="round"/><path d="M12,7 Q7,4 4,7 M12,7 Q17,4 20,7 M12,7 Q9,2 6,3 M12,7 Q15,2 18,3" fill="none" stroke="#3f8f4f" stroke-width="2.2" stroke-linecap="round"/>'),
+  knights: `<svg viewBox="0 0 48 48" class="si">${img('dev-knight', 0, 0, 48, 48)}</svg>`,
+  dev: `<svg viewBox="0 0 48 48" class="si">${img('dev', 0, 0, 48, 48)}</svg>`,
 };

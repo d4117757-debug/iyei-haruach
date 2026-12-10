@@ -39,9 +39,9 @@ export class BoardView {
     this.world.style.width = `${b.w}px`;
     this.world.style.height = `${b.h}px`;
     for (const s of [this.tokens, this.marks, this.pieces, this.top]) s.setAttribute('viewBox', `${b.x} ${b.y} ${b.w} ${b.h}`);
-    this.tokens.innerHTML = this.ports(state) + Object.values(state.hexes).filter((h) => isLand(h) && h.number).map((h) => {
+    this.tokens.innerHTML = this.ports(state) + Object.values(state.hexes).filter((h) => (isLand(h) && h.number) || h.terrain === 'fog').map((h) => {
       const p = this.pos('hex', h.id);
-      return `<g data-hex="${h.id}" transform="translate(${p.x} ${p.y})"><g>${art.token(h.number)}</g></g>`;
+      return `<g data-hex="${h.id}" transform="translate(${p.x} ${p.y})"><g>${h.number ? art.token(h.number) : art.fogMark()}</g></g>`;
     }).join('');
     this.layout();
   }
@@ -54,7 +54,7 @@ export class BoardView {
       const piers = [e.a, e.b].map((v) => {
         const p = px(this.topo.vertices[v]);
         const d = `x1="${c.x}" y1="${c.y}" x2="${c.x + (p.x - c.x) * 0.9}" y2="${c.y + (p.y - c.y) * 0.9}"`;
-        return `<line ${d} stroke="#5f3c1f" stroke-width="10" stroke-linecap="round"/><line ${d} stroke="#b98a55" stroke-width="6" stroke-linecap="round"/>`;
+        return `<line ${d} stroke="#5f3c1f" stroke-width="9" stroke-linecap="round"/><line ${d} stroke="#a67c4e" stroke-width="5" stroke-linecap="round" stroke-dasharray="1 9"/>`;
       }).join('');
       return `${piers}<g data-port="${id}" transform="translate(${c.x} ${c.y})">${art.port(port.kind)}</g>`;
     }).join('');
@@ -109,6 +109,7 @@ export class BoardView {
       const p = this.pos('hex', state.robber);
       list.push({ id: 'robber', x: p.x + 36, y: p.y + 6, z: 0, svg: art.robber() });
     }
+    if (state.pirate) list.push({ id: 'pirate', ...this.pos('hex', state.pirate), z: 1, svg: art.pirate() });
     list.sort((a, b) => a.y + a.z - b.y - b.z);
     this.pieces.innerHTML = list.map((o) => `<g data-at="${o.id}" transform="translate(${o.x} ${o.y})"><g class="pc">${o.svg}</g></g>`).join('');
   }
@@ -149,7 +150,7 @@ export class BoardView {
   clearTargets() { this.setTargets([]); }
   mark(t) {
     if (t.kind === 'vertex') return `<ellipse cx="${t.x}" cy="${t.y}" rx="25" ry="21.5" class="mk"/>`;
-    if (t.kind === 'hex') return `<ellipse cx="${t.x}" cy="${t.y}" rx="46" ry="${46 * SQ}" class="mk"/>`;
+    if (t.kind === 'hex') return `<ellipse cx="${t.x}" cy="${t.y}" rx="${t.small ? 30 : 46}" ry="${(t.small ? 30 : 46) * SQ}" class="mk${t.small ? ' sea' : ''}"/>`;
     const e = this.topo.edges[t.id], a = px(this.topo.vertices[e.a]), b = px(this.topo.vertices[e.b]), k = 0.24;
     const d = `x1="${a.x + (b.x - a.x) * k}" y1="${a.y + (b.y - a.y) * k}" x2="${b.x - (b.x - a.x) * k}" y2="${b.y - (b.y - a.y) * k}"`;
     return `<line ${d} class="mk-out"/><line ${d} class="mk-in"/>`;

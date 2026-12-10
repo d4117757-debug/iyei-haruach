@@ -17,7 +17,7 @@ function coastEdges(state, region) {
     if (e.hexes.length !== 2) return [];
     const [a, b] = e.hexes.map((h) => state.hexes[h]);
     const land = [a, b].find((h) => isLand(h) && h.region === region);
-    const sea = [a, b].find((h) => !isLand(h));
+    const sea = [a, b].find((h) => h.terrain === 'sea');
     return land && sea ? [{ id: e.id, a: e.a, b: e.b, sea: sea.id }] : [];
   });
 }
