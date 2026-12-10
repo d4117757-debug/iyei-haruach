@@ -1,11 +1,12 @@
 // יריב ממוחשב. מקבל מצב ומחזיר פעולה אחת בכל פעם. לא מציץ בקלפים של אחרים (רק בכמות).
 import { RESOURCES, PRODUCES } from '../engine/board.js';
-import { topoOf, pieceDef, scenarioOf, actorOf, score } from '../engine/engine.js';
+import { topoOf, pieceDef, scenarioOf, actorOf, publicScore } from '../engine/engine.js';
 import { otherEnd } from '../engine/hexgrid.js';
 import { canAfford, missing, handSize, sumOf } from '../engine/helpers.js';
 import { edgeSpots, edgeFits, settlementSpots, vertexIsOpen, enemyBuilding } from '../engine/network.js';
 import { setupStep, setupEdgeSpots, robberSpots, victimsAt, bankRate } from '../engine/rules/base.js';
 import { islandAt } from '../engine/rules/sea.js';
+import { hasDev, canPlayDev, deckSize, freeTypes, DEV_COST, ARMY_MIN } from '../engine/rules/dev.js';
 
 const ISLAND_PULL = 8; // כמה חזק היריב נמשך לאיים חדשים, לכל נקודת בונוס
 const pips = (n) => (n ? 6 - Math.abs(7 - n) : 0);
@@ -140,7 +141,7 @@ function robberAction(state, p) {
         const b = state.vertices[v];
         if (!b) continue;
         const w = pips(state.hexes[h].number) * (b.type === 'city' ? 2 : 1);
-        s += b.p === p ? -1.5 * w : w * (1 + score(state, b.p) / 10);
+        s += b.p === p ? -1.5 * w : w * (1 + publicScore(state, b.p) / 10);
       }
       return s + (victimsAt(state, h, p).length ? 2 : 0);
     }),
@@ -152,8 +153,7 @@ function goals(state, p) {
   const pl = state.players[p];
   const list = [];
   const inc = income(state, p);
-  const add = (action, value) => {
-    const cost = pieceDef(state, action.type).cost;
+  const add = (action, value, cost = pieceDef(state, action.type).cost) => {
     const wait = sumOf(missing(pl, cost));
     list.push({ action, cost, value: value / (1 + 0.35 * wait) });
   };
@@ -180,11 +180,57 @@ function goals(state, p) {
       if (at) add({ type, at }, 3);
     }
   }
+  // קלף פיתוח: כשאין בנייה טובה יותר, ויותר כשאפשר לזכות בצבא הגדול
+  if (hasDev(state) && deckSize(state)) {
+    const armyRace = state.army !== p && state.knights[p] + 2 >= ARMY_MIN ? 1.5 : 0;
+    add({ type: 'buyDev' }, 5 + armyRace, DEV_COST);
+  }
   return list.sort((a, b) => b.value - a.value);
 }
 
+// ---------- קלפי פיתוח ----------
+const blocksMe = (state, p) => state.robber !== null
+  && topoOf(state).hexes[state.robber].vertices.some((v) => state.vertices[v]?.p === p);
+function wantsKnight(state, p) {
+  if (!canPlayDev(state, p, 'knight')) return false;
+  if (blocksMe(state, p)) return true;
+  const mine = state.knights[p] + 1;
+  const rival = Math.max(0, ...state.knights.filter((_, i) => i !== p));
+  return state.army !== p && mine >= ARMY_MIN && mine > rival;
+}
+// כמה קלפים יש ליריבים מכל סוג: רק מה שאפשר לספור מהשולחן (19 פחות הבנק ופחות היד שלי)
+const othersHold = (state, p, r) => 19 - state.bank[r] - state.players[p].res[r];
+function devAction(state, p) {
+  if (wantsKnight(state, p)) return { type: 'knight' };
+  const pl = state.players[p];
+  if (canPlayDev(state, p, 'monopoly')) {
+    const need = goals(state, p)[0]?.cost ?? {};
+    const r = best(RESOURCES, (x) => othersHold(state, p, x) * (need[x] ? 1.5 : 1));
+    if (othersHold(state, p, r) >= 3) return { type: 'monopoly', res: r };
+  }
+  if (canPlayDev(state, p, 'plenty')) {
+    const top = goals(state, p)[0];
+    const lack = top ? sumOf(missing(pl, top.cost)) : 0;
+    if (lack >= 1 && lack <= 2) return { type: 'plenty' };
+  }
+  if (canPlayDev(state, p, 'roads') && pl.left.settlement && settlementSpots(state, p).length < 2 && expansion(state, p)) return { type: 'roads' };
+  return null;
+}
+function freeEdgeAction(state, p) {
+  const types = freeTypes(state, p);
+  const t = expansion(state, p);
+  if (t && types.includes(t.first.type)) return { type: 'freeEdge', piece: t.first.type, at: t.first.at };
+  const piece = types[0];
+  return { type: 'freeEdge', piece, at: edgeSpots(state, p, piece)[0] };
+}
+
+
 function mainAction(state, p) {
   const pl = state.players[p];
+  if (hasDev(state)) {
+    const dev = devAction(state, p);
+    if (dev) return dev;
+  }
   const list = goals(state, p);
   const top = list[0];
   for (const g of list) {
@@ -209,9 +255,11 @@ export function chooseAction(state) {
   const q = state.queue[0];
   if (q?.kind === 'discard') return { type: 'discard', bag: pickDiscard(state, p, q.n) };
   if (q?.kind === 'gold') return { type: 'gold', bag: pickGold(state, p, q.n) };
-  if (q?.kind === 'steal') return { type: 'steal', victim: best(q.victims, (v) => score(state, v)) };
+  if (q?.kind === 'steal') return { type: 'steal', victim: best(q.victims, (v) => publicScore(state, v)) };
+  if (q?.kind === 'plenty') return { type: 'plentyPick', bag: pickGold(state, p, q.n) };
+  if (q?.kind === 'freeEdge') return freeEdgeAction(state, p);
   if (state.phase === 'setup') return setupAction(state, p);
-  if (state.phase === 'roll') return { type: 'roll' };
+  if (state.phase === 'roll') return hasDev(state) && blocksMe(state, p) && wantsKnight(state, p) ? { type: 'knight' } : { type: 'roll' };
   if (state.phase === 'robber') return robberAction(state, p);
   return mainAction(state, p);
 }

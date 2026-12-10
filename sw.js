@@ -1,11 +1,11 @@
 // שומר את כל קבצי המשחק בטאבלט. בכל עדכון של המשחק מעלים את המספר כאן.
-const VERSION = 'iyei-haruach-0.1.2';
+const VERSION = 'iyei-haruach-0.1.4';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest',
   'ui/style.css', 'ui/app.js', 'ui/board-view.js', 'ui/dialogs.js', 'ui/game-screen.js', 'ui/paint.js', 'ui/pieces.js', 'ui/storage.js',
-  'text/he.js', 'ai/ai.js', 'scenarios/index.js', 'scenarios/first-voyage.js',
+  'text/he.js', 'ai/ai.js', 'scenarios/index.js', 'scenarios/first-voyage.js', 'scenarios/scattered-isles.js', 'scenarios/gold-coast.js',
   'engine/board.js', 'engine/engine.js', 'engine/helpers.js', 'engine/hexgrid.js', 'engine/network.js', 'engine/rng.js',
-  'engine/rules/base.js', 'engine/rules/sea.js',
+  'engine/rules/base.js', 'engine/rules/sea.js', 'engine/rules/dev.js',
   'assets/icons/icon-192.png', 'assets/icons/icon-512.png',
   'assets/art/terrain/forest.jpg', 'assets/art/terrain/hills.jpg', 'assets/art/terrain/pasture.jpg', 'assets/art/terrain/fields.jpg',
   'assets/art/terrain/mountains.jpg', 'assets/art/terrain/desert.jpg', 'assets/art/terrain/gold.jpg', 'assets/art/title.jpg',

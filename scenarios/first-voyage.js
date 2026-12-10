@@ -22,7 +22,7 @@ export default {
     b: { terrains: ['gold', 'pasture'], numbers: [3, 10] },
     c: { terrains: ['gold', 'forest'], numbers: [5, 9] },
   },
-  modules: ['base', 'sea'],
+  modules: ['base', 'sea', 'dev'],
   islandBonus: 2,
   target: 14,
   players: [2, 2],

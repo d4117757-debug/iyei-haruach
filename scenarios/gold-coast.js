@@ -1,0 +1,23 @@
+// טיוטה – לא סופי
+// תרחיש 3. אי אחד גדול עם שלושה שדות זהב, ומסביבו מים לחקירה.
+export default {
+  id: 'gold-coast',
+  layout: [
+    '. . . . . . . . . .',
+    '. . G G G . . . . .',
+    '. G G G G G . . . .',
+    '. . G G G . . . . .',
+    '. . . . . . . . . .',
+  ],
+  startRegions: ['G'],
+  regions: {
+    G: {
+      terrains: ['gold', 'gold', 'gold', 'pasture', 'pasture', 'pasture', 'forest', 'forest', 'hills', 'hills', 'desert'],
+      numbers: [3, 4, 4, 5, 6, 8, 9, 9, 10, 11],
+    },
+  },
+  modules: ['base', 'sea', 'dev'],
+  islandBonus: 2,
+  target: 12,
+  players: [2, 2],
+};

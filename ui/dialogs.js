@@ -72,6 +72,44 @@ export function bankDialog(state, p, rate, onTrade) {
   return d;
 }
 
+// קלפי פיתוח: קנייה והפעלה. can = { buy, play(card) }
+export function devDialog(state, p, can, cost, { onBuy, onPlay }) {
+  const hand = state.devHand[p];
+  const kinds = Object.keys(T.devCard).filter((c) => hand.some((x) => x.card === c));
+  const rows = kinds.map((c) => {
+    const n = hand.filter((x) => x.card === c).length;
+    const fresh = hand.filter((x) => x.card === c && x.turn >= state.turn).length;
+    const note = fresh === n ? `<small>${T.devNew}</small>` : '';
+    const btn = c === 'point' ? '' : `<button class="btn${can.play(c) ? ' main' : ''}" data-play="${c}"${can.play(c) ? '' : ' disabled'}>${T.devPlay}</button>`;
+    return `<div class="devrow"><div class="devname"><b>${T.devCard[c].name}</b>${n > 1 ? ` ×${n}` : ''}</div>
+      <div class="devtext">${T.devCard[c].text}${note}</div>${btn}</div>`;
+  }).join('');
+  const costIcons = Object.entries(cost).map(([r, n]) => resIcon(r).repeat(n)).join('');
+  const d = openDialog(`<h2>${T.devTitle}</h2><p class="devrule">${state.devPlayed === state.turn ? T.devOncePerTurn : T.devRule}</p>
+    <div class="devlist">${rows || `<p>${T.devNone}</p>`}</div>
+    <div class="row"><button class="btn" data-close>${T.cancel}</button>
+    <button class="btn main devbuy" data-buy${can.buy ? '' : ' disabled'}>${T.devBuy} <span class="cost">${costIcons}</span></button></div>
+    <p class="devdeck">${T.devDeck(Object.values(state.deck).reduce((a, b) => a + b, 0))}</p>`, { closable: true });
+  d.el.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b || b.disabled) return;
+    if ('buy' in b.dataset) { d.close(); onBuy(); return; }
+    const card = b.dataset.play;
+    if (!card) return;
+    d.close();
+    if (card === 'monopoly') monopolyDialog(onPlay); else onPlay({ type: card });
+  });
+  return d;
+}
+function monopolyDialog(onPlay) {
+  const d = openDialog(`<h2>${T.monopolyTitle}</h2><div class="cards">${RESOURCES.map((r) => `<button class="card big pick" data-r="${r}">${resIcon(r)}<span>${T.res[r]}</span></button>`).join('')}</div>`);
+  d.el.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-r]');
+    if (b) { d.close(); onPlay({ type: 'monopoly', res: b.dataset.r }); }
+  });
+  return d;
+}
+
 export const helpDialog = () => openDialog(`<h2>${T.menu.help}</h2>
   <dl class="help">${T.help.map(([h, t]) => `<div><dt>${h}</dt><dd>${t}</dd></div>`).join('')}</dl>
   <div class="row"><button class="btn main" data-close>${T.ok}</button></div>`, { closable: true });

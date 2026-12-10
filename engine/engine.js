@@ -7,6 +7,7 @@
 //   init(state, scenario),
 //   actions: { שם: { check(state, p, action) -> true/false, run(state, p, action, emit) } },
 //   score(state, p) -> נקודות,
+//   hidden(state, p) -> נקודות מתוך score שהיריבים עוד לא רואים,
 //   on: { שם_אירוע(state, payload, emit) },
 // }
 import { buildTopology } from './hexgrid.js';
@@ -14,8 +15,9 @@ import { buildBoard, RESOURCES } from './board.js';
 import { SCENARIOS } from '../scenarios/index.js';
 import base from './rules/base.js';
 import sea from './rules/sea.js';
+import dev from './rules/dev.js';
 
-const registry = () => ({ base, sea }); // מודול חדש נרשם כאן
+const registry = () => ({ base, sea, dev }); // מודול חדש נרשם כאן
 export const modulesOf = (state) => state.modules.map((m) => registry()[m]);
 export const scenarioOf = (state) => SCENARIOS[state.scenarioId];
 
@@ -56,6 +58,11 @@ export const actorOf = (state) => (state.winner !== null ? null : state.queue.le
 
 export function score(state, p) {
   return modulesOf(state).reduce((sum, m) => sum + (m.score?.(state, p) ?? 0), 0);
+}
+
+// הניקוד שהיריבים רואים: בלי קלפי נקודה מוסתרים
+export function publicScore(state, p) {
+  return score(state, p) - modulesOf(state).reduce((sum, m) => sum + (m.hidden?.(state, p) ?? 0), 0);
 }
 
 function findAction(state, type) {

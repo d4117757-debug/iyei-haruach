@@ -17,10 +17,12 @@ function checkInvariants(s) {
     assert.equal(used + left, pieceDef(s, type).limit, `${type} count`);
     assert.ok(left >= 0);
   }
+  const dev = Object.values(s.deck).reduce((a, b) => a + b, 0) + s.devHand.flat().length + Object.values(s.devUsed).reduce((a, b) => a + b, 0);
+  assert.equal(dev, 25, 'dev cards');
 }
 
 test('300 משחקים שלמים של מחשב נגד מחשב מסתיימים בניצחון חוקי', () => {
-  const turns = []; const wins = [0, 0]; let islands = 0, ships = 0, gold = 0, bank = 0;
+  const turns = []; const wins = [0, 0]; let islands = 0, ships = 0, gold = 0, bank = 0, devBought = 0, army = 0;
   for (let seed = 1; seed <= 300; seed++) {
     let s = newGame(seed);
     let steps = 0;
@@ -28,6 +30,7 @@ test('300 משחקים שלמים של מחשב נגד מחשב מסתיימים
       const a = chooseAction(s, actorOf(s));
       if (a.type === 'gold') gold++;
       if (a.type === 'bank') bank++;
+      if (a.type === 'buyDev') devBought++;
       s = apply(s, a).state;
       checkInvariants(s);
       assert.ok(++steps < 6000, `seed ${seed} did not finish`);
@@ -36,9 +39,10 @@ test('300 משחקים שלמים של מחשב נגד מחשב מסתיימים
     turns.push(s.turn); wins[s.winner]++;
     islands += s.discovered.flat().length;
     ships += Object.values(s.edges).filter((e) => e.type === 'ship').length;
+    if (s.army !== null) army++;
   }
   turns.sort((a, b) => a - b);
-  console.log({ medianTurns: turns[150], min: turns[0], max: turns[299], wins, islandsPerGame: islands / 300, shipsPerGame: ships / 300, gold, bank });
+  console.log({ medianTurns: turns[150], min: turns[0], max: turns[299], wins, islandsPerGame: islands / 300, shipsPerGame: ships / 300, gold, bank, devPerGame: devBought / 300, armyGames: army });
 });
 
 test('משחק שמור ממשיך בדיוק אותו דבר', () => {

@@ -45,12 +45,18 @@ export function token(n) {
   return s;
 }
 
+// קלף פיתוח: קלף עם כוכב בצבע השחקן
+const devCard = (col) => '<rect x="-17" y="-25" width="38" height="54" rx="6" fill="#d8bf8a" stroke="#46301e" stroke-width="2.2"/>'
+  + '<rect x="-22" y="-29" width="38" height="54" rx="6" fill="#fbf0d2" stroke="#46301e" stroke-width="2.2"/>'
+  + P('M-3,-15 L2.3,-4.3 L14,-2.6 L5.5,5.6 L7.5,17.3 L-3,11.8 L-13.5,17.3 L-11.5,5.6 L-20,-2.6 L-8.3,-4.3Z', col);
+
 const RES_FILE = { wood: 'res-wood', brick: 'res-brick', sheep: 'res-wool', grain: 'res-grain', ore: 'res-ore' };
 export const resIcon = (r) => `<svg viewBox="0 0 48 48" class="ri">${img(RES_FILE[r], 0, 0, 48, 48)}</svg>`;
 export const pieceIcon = (type, col) => {
   const g = { ship: ['-46 -62 92 92', ship(col)], settlement: ['-36 -42 72 66', settlement(col)], city: ['-46 -70 94 94', city(col)],
     road: ['-42 -32 84 70', road(col, { x: -80, y: 42 }, { x: 80, y: -42 })],
     moveShip: ['-50 -66 110 100', ship(col) + P('M-46,-40 Q-30,-62 -6,-62 M-46,-40 L-46,-54 M-46,-40 L-32,-42', 'none', 'stroke="#46301e" stroke-width="6" stroke-linecap="round"')],
-    bank: ['0 0 48 48', img('bank', 0, 0, 48, 48)] }[type];
+    bank: ['0 0 48 48', img('bank', 0, 0, 48, 48)],
+    dev: ['-30 -34 60 68', devCard(col)] }[type];
   return `<svg viewBox="${g[0]}" class="pi">${g[1]}</svg>`;
 };

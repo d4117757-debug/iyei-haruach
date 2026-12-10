@@ -1,15 +1,16 @@
 // מסך המשחק: מחבר בין המנוע, הלוח, הכפתורים והיריב הממוחשב.
-import { apply, actorOf, score, pieceDef } from '../engine/engine.js';
+import { apply, actorOf, score, publicScore, pieceDef } from '../engine/engine.js';
 import { RESOURCES } from '../engine/board.js';
 import { canAfford, missing, handSize } from '../engine/helpers.js';
 import { edgeSpots, settlementSpots } from '../engine/network.js';
 import { setupStep, setupEdgeSpots, robberSpots, bankRate, inMain } from '../engine/rules/base.js';
 import { movableShips, shipTargets } from '../engine/rules/sea.js';
+import { hasDev, canBuyDev, canPlayDev, freeTypes, devCount, DEV_COST, PLAYABLE } from '../engine/rules/dev.js';
 import { chooseAction } from '../ai/ai.js';
 import { T, bagText } from '../text/he.js';
 import { BoardView, ms, run } from './board-view.js';
 import { resIcon, pieceIcon, COLORS } from './pieces.js';
-import { pickBag, bankDialog, openDialog, helpDialog } from './dialogs.js';
+import { pickBag, bankDialog, devDialog, openDialog, helpDialog } from './dialogs.js';
 import { saveGame, clearSave } from './storage.js';
 
 const BUILD = ['road', 'ship', 'settlement', 'city'];
@@ -22,7 +23,12 @@ export function gameScreen(root, first, { onHome, onAgain }) {
   const me = state.players.findIndex((p) => p.kind === 'human');
   const myColor = COLORS[state.players[me].color];
   const name = (p) => state.players[p].name;
-  const costIcons = (t) => Object.entries(pieceDef(state, t).cost).map(([r, n]) => resIcon(r).repeat(n)).join('');
+  const dev = hasDev(state); // משחק שמור מגרסה ישנה ממשיך בלי קלפי פיתוח
+  const TOOLS = [...BUILD, 'moveShip', 'bank', ...(dev ? ['dev'] : [])];
+  const costOf = (t) => (t === 'dev' ? DEV_COST : pieceDef(state, t).cost);
+  const costIcons = (t) => Object.entries(costOf(t)).map(([r, n]) => resIcon(r).repeat(n)).join('');
+  const shown = (p) => (p === me ? score(state, p) : publicScore(state, p));
+  const freeQueue = () => state.queue[0]?.kind === 'freeEdge' && state.queue[0].p === me;
 
   root.innerHTML = `<section class="game">
     <div class="board"></div>
@@ -30,8 +36,8 @@ export function gameScreen(root, first, { onHome, onAgain }) {
     <aside class="players"></aside>
     <div class="dice"><div class="die">${die(3)}</div><div class="die">${die(4)}</div></div>
     <footer><div class="hand"></div>
-      <div class="tools">${[...BUILD, 'moveShip', 'bank'].map((t) => `<button class="tool" data-tool="${t}">${pieceIcon(t, myColor)}
-        <span>${T.piece[t] ?? T[t]}</span>${BUILD.includes(t) ? `<small>${costIcons(t)}</small>` : ''}</button>`).join('')}</div>
+      <div class="tools">${TOOLS.map((t) => `<button class="tool" data-tool="${t}">${pieceIcon(t, myColor)}
+        <span>${T.piece[t] ?? T[t]}</span>${BUILD.includes(t) || t === 'dev' ? `<small>${costIcons(t)}</small>` : ''}${t === 'dev' ? '<b class="badge"></b>' : ''}</button>`).join('')}</div>
       <button class="btn main turn"></button></footer>
     <div class="toast" hidden></div></section>`;
   const $ = (q) => root.querySelector(q);
@@ -50,10 +56,12 @@ export function gameScreen(root, first, { onHome, onAgain }) {
   function drawHud() {
     const actor = actorOf(state);
     $('.players').innerHTML = state.players.map((p) => `<div class="player${actor === p.id ? ' on' : ''}" data-p="${p.id}" style="--c:${COLORS[p.color]}">
-      <div class="vp"><b>${score(state, p.id)}</b><small>/${state.target}</small></div><div class="who">${p.name}</div>
+      <div class="vp"><b>${shown(p.id)}</b><small>/${state.target}</small></div><div class="who">${p.name}</div>
       <div class="stats"><span>${T.cards}<b>${handSize(p)}</b></span>
       <span class="${state.longest.p === p.id ? 'star' : ''}">${T.route}<b>${state.longest.lens[p.id]}</b></span>
-      <span>${T.isles}<b>${state.discovered[p.id].length}</b></span></div></div>`).join('');
+      <span>${T.isles}<b>${state.discovered[p.id].length}</b></span>${dev ? `
+      <span class="${state.army === p.id ? 'star' : ''}">${T.knights}<b>${state.knights[p.id]}</b></span>
+      <span>${T.devHeld}<b>${devCount(state, p.id)}</b></span>` : ''}</div></div>`).join('');
     $('.hand').innerHTML = RESOURCES.map((r) => {
       const n = state.players[me].res[r];
       return `<div class="card${n ? '' : ' zero'}" data-res="${r}">${resIcon(r)}<b>${n}</b><span>${T.res[r]}</span></div>`;
@@ -61,9 +69,12 @@ export function gameScreen(root, first, { onHome, onAgain }) {
     const mine = actor === me && !busy;
     for (const b of root.querySelectorAll('.tool')) {
       const t = b.dataset.tool;
-      b.classList.toggle('ready', mine && (state.phase === 'setup' ? t === mode || setupTypes().includes(t) : whyNot(t) === null));
+      const ready = state.phase === 'setup' ? t === mode || setupTypes().includes(t)
+        : freeQueue() ? freeTypes(state, me).includes(t) : whyNot(t) === null;
+      b.classList.toggle('ready', mine && ready);
       b.classList.toggle('on', mode === t);
     }
+    if (dev) $('.tool[data-tool="dev"] .badge').textContent = devCount(state, me) || '';
     const btn = $('.turn');
     btn.disabled = !mine || state.phase === 'setup' || state.phase === 'robber' || state.queue.length > 0;
     btn.textContent = !mine ? T.wait : state.phase === 'main' ? T.end : T.roll;
@@ -80,7 +91,9 @@ export function gameScreen(root, first, { onHome, onAgain }) {
   const movable = () => movableShips(state, me).filter((e) => shipTargets(state, me, e).length);
 
   // null = אפשר. אחרת הסבר קצר למה לא
+  const canPlayAny = () => PLAYABLE.some((c) => canPlayDev(state, me, c));
   function whyNot(t) {
+    if (t === 'dev') return canBuyDev(state, me) || canPlayAny() ? null : T.no.dev;
     if (!inMain(state)) return T.no.rollFirst;
     const pl = state.players[me];
     if (t === 'moveShip') return movable().length ? null : T.no.ship;
@@ -91,12 +104,12 @@ export function gameScreen(root, first, { onHome, onAgain }) {
     return canAfford(pl, cost) ? null : T.no.cost(bagText(missing(pl, cost)));
   }
 
-  function offer(type) {
+  function offer(type, make = (at) => ({ type, at })) {
     const kind = type === 'road' || type === 'ship' ? 'edge' : 'vertex';
     view.setTargets(spotsFor(type).map((id) => ({ kind, id })), {
       ghost: (id) => view.shape(type, state.players[me].color, id),
       onSelect: () => banner(T.ask.confirm),
-      onPick: (at) => act({ type, at }),
+      onPick: (at) => act(make(at)),
     });
   }
 
@@ -104,11 +117,11 @@ export function gameScreen(root, first, { onHome, onAgain }) {
   function prompt() {
     view.clearTargets();
     const q = state.queue[0];
-    if (q) { mode = null; askQueue(q); }
+    if (q) { if (q.kind !== 'freeEdge') mode = null; askQueue(q); }
     else if (state.phase === 'setup') askSetup();
     else if (state.phase === 'robber') {
       mode = null;
-      banner(T.ask.robber);
+      banner(state.afterKnight ? T.ask.knight : T.ask.robber);
       view.setTargets(robberSpots(state).map((id) => ({ kind: 'hex', id })), {
         onSelect: () => banner(T.ask.confirm), onPick: (at) => act({ type: 'robber', at }),
       });
@@ -120,7 +133,15 @@ export function gameScreen(root, first, { onHome, onAgain }) {
   }
   function askQueue(q) {
     banner(T.say.turn(name(state.current)));
-    if (q.kind === 'steal') {
+    if (q.kind === 'freeEdge') {
+      const types = freeTypes(state, me);
+      if (!types.includes(mode)) [mode] = types;
+      const piece = mode;
+      banner(T.ask.freeEdge(q.n));
+      offer(piece, (at) => ({ type: 'freeEdge', piece, at }));
+    } else if (q.kind === 'plenty') {
+      dialog = pickBag(T.plentyTitle(q.n), q.n, state.bank, (bag) => act({ type: 'plentyPick', bag }));
+    } else if (q.kind === 'steal') {
       dialog = openDialog(`<h2>${T.stealTitle}</h2><div class="row">${q.victims.map((v) => `<button class="btn main" data-v="${v}">${name(v)}</button>`).join('')}</div>`);
       dialog.el.addEventListener('click', (e) => {
         const b = e.target.closest('[data-v]');
@@ -223,6 +244,14 @@ export function gameScreen(root, first, { onHome, onAgain }) {
       case 'goldTaken': banner(T.say.got(who, bagText(ev.bag))); await wait(600); break;
       case 'traded': banner(T.say.traded(who, ev.n, T.res[ev.give], T.res[ev.get])); await wait(800); break;
       case 'island': toast(T.say.island(who, ev.bonus), 4200); await wait(900); break;
+      case 'devBought':
+        banner(T.say.devBought(who));
+        if (ev.p === me) toast(T.say.devGot(T.devCard[ev.card].name));
+        await wait(600); break;
+      case 'devPlayed': banner(T.say.devPlayed(who, T.devCard[ev.card].name)); await wait(800); break;
+      case 'army': if (ev.p !== null) toast(T.say.army(who, ev.n), 4200); await wait(700); break;
+      case 'plentyTaken': banner(T.say.got(who, bagText(ev.bag))); await wait(600); break;
+      case 'monopoly': banner(T.say.monopoly(who, ev.n, T.res[ev.res])); await wait(900); break;
       case 'longest': toast(ev.p === null ? T.say.longestLost : T.say.longest(who, ev.len), 4200); await wait(700); break;
       case 'turn': banner(T.say.turn(who)); break;
       default:
@@ -273,7 +302,12 @@ export function gameScreen(root, first, { onHome, onAgain }) {
 
   $('footer').addEventListener('click', (e) => {
     const b = e.target.closest('button');
-    if (!b || b.disabled || busy || actorOf(state) !== me || state.queue.length) return;
+    if (!b || b.disabled || busy || actorOf(state) !== me) return;
+    if (freeQueue()) {
+      if (freeTypes(state, me).includes(b.dataset.tool)) { mode = b.dataset.tool; prompt(); }
+      return;
+    }
+    if (state.queue.length) return;
     if (b.classList.contains('turn')) { act({ type: state.phase === 'roll' ? 'roll' : 'end' }); return; }
     const t = b.dataset.tool;
     if (state.phase === 'setup') {
@@ -281,6 +315,15 @@ export function gameScreen(root, first, { onHome, onAgain }) {
       return;
     }
     if (state.phase === 'robber') return;
+    // החלון של קלפי הפיתוח נפתח תמיד בתור שלך, גם רק כדי לראות את הקלפים
+    if (t === 'dev') {
+      mode = null; moveFrom = null;
+      prompt();
+      dialog = devDialog(state, me, { buy: canBuyDev(state, me), play: (c) => canPlayDev(state, me, c) }, DEV_COST, {
+        onBuy: () => act({ type: 'buyDev' }), onPlay: (x) => act(x),
+      });
+      return;
+    }
     const no = whyNot(t);
     if (no) { toast(no); return; }
     moveFrom = null;
