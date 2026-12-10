@@ -45,6 +45,12 @@ export function token(n) {
   return s;
 }
 
+// נמל: עיגול עם היחס. נמל של משאב מציג גם את סמל המשאב
+export function port(kind) {
+  const text = (t, y, size) => `<text x="0" y="${y}" text-anchor="middle" font-family="Assistant" font-weight="700" font-size="${size}" fill="#4a3220">${t}</text>`;
+  const body = '<ellipse cx="0" cy="5" rx="29" ry="25" fill="#6d4a2a"/><ellipse cx="0" cy="0" rx="29" ry="25" fill="#fff6df" stroke="#6d4a2a" stroke-width="2.4"/>';
+  return kind === 'any' ? body + text('3:1', 8, 24) : body + img(RES_FILE[kind], -13, -23, 26, 26) + text('2:1', 18, 17);
+}
 // קלף פיתוח: קלף עם כוכב בצבע השחקן
 const devCard = (col) => '<rect x="-17" y="-25" width="38" height="54" rx="6" fill="#d8bf8a" stroke="#46301e" stroke-width="2.2"/>'
   + '<rect x="-22" y="-29" width="38" height="54" rx="6" fill="#fbf0d2" stroke="#46301e" stroke-width="2.2"/>'

@@ -1,7 +1,7 @@
 // חוקי הבסיס: הצבה, קוביות, חלוקת משאבים, בנייה, שודד, החלפה עם הבנק, הדרך הארוכה.
 import { RESOURCES, PRODUCES, isLand } from '../board.js';
 import { randomInt } from '../rng.js';
-import { topoOf, pieceDef } from '../engine.js';
+import { topoOf, pieceDef, modulesOf } from '../engine.js';
 import { canAfford, pay, gain, handSize, sumOf, validBag } from '../helpers.js';
 import { edgeSpots, edgeFits, settlementSpots, longestRoute } from '../network.js';
 
@@ -15,7 +15,8 @@ export function setupStep(state) {
   const i = state.setup.index;
   return { p: i < n ? i : 2 * n - 1 - i, round: i < n ? 1 : 2, part: state.setup.at ? 'edge' : 'settlement' };
 }
-export const bankRate = () => 4; // נמלים ייכנסו כאן
+// כמה קלפים זהים נותנים לבנק תמורת אחד: 4, או פחות אם מודול (נמלים) מוזיל
+export const bankRate = (state, p, res) => Math.min(4, ...modulesOf(state).map((m) => m.bankRate?.(state, p, res) ?? 4));
 
 export const inMain = (state) => state.phase === 'main' && !state.queue.length;
 export const canBuy = (state, p, type) =>

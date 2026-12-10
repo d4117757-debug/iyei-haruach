@@ -126,6 +126,17 @@ footer { position: absolute; inset: auto 0 0; height: 98px; padding: 8px 12px 10
 .devrow .btn { min-height: 42px; padding: 4px 16px; font-size: 17px; }
 .devbuy .cost { display: inline-flex; vertical-align: middle; }
 .devbuy .ri { width: 22px; height: 22px; }
+.tabs { display: flex; gap: 10px; justify-content: center; margin-top: 10px; }
+.tab { min-height: 42px; padding: 4px 22px; border-radius: 12px; font: 400 18px 'Suez One', serif; background: var(--paper2); border: 2px solid var(--wood2); }
+.tab.on { background: var(--wood2); color: #fff6df; }
+.steppers.small { margin-top: 6px; }
+.steppers.small .step { width: 60px; height: 34px; font-size: 24px; }
+.steppers.small .card.big { width: 62px; height: 66px; }
+.steppers.small .card.big .ri { width: 32px; height: 32px; }
+.card small { font-size: 12px; font-weight: 700; }
+.tradenote { font-size: 15px; margin-top: 10px; }
+.deal { display: flex; gap: 34px; justify-content: center; margin-top: 8px; }
+.deal .cards { gap: 6px; }
 .help { text-align: right; margin-top: 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 6px 28px; }
 .help dt { font-weight: 700; font-size: 18px; }
 .help dd { margin: 0 0 9px; }

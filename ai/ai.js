@@ -6,6 +6,7 @@ import { canAfford, missing, handSize, sumOf } from '../engine/helpers.js';
 import { edgeSpots, edgeFits, settlementSpots, vertexIsOpen, enemyBuilding } from '../engine/network.js';
 import { setupStep, setupEdgeSpots, robberSpots, victimsAt, bankRate } from '../engine/rules/base.js';
 import { islandAt } from '../engine/rules/sea.js';
+import { hasTrade, portAt, canOffer } from '../engine/rules/trade.js';
 import { hasDev, canPlayDev, deckSize, freeTypes, DEV_COST, ARMY_MIN } from '../engine/rules/dev.js';
 
 const ISLAND_PULL = 8; // כמה חזק היריב נמשך לאיים חדשים, לכל נקודת בונוס
@@ -37,6 +38,9 @@ function spotValue(state, p, v, inc = income(state, p)) {
     if (res !== 'gold' && !inc[res] && !seen.has(res)) s += 2.2; // משאב שעוד אין לו מקור
     seen.add(res);
   }
+  // נמל: כללי שווה מעט, ונמל של משאב שווה יותר כשיש לשחקן מקור למשאב הזה
+  const port = hasTrade(state) ? portAt(state, v) : null;
+  if (port) s += port === 'any' ? 1.5 : inc[port] ? 2.5 : 0.8;
   return s;
 }
 const best = (list, value) => {
@@ -225,6 +229,39 @@ function freeEdgeAction(state, p) {
 }
 
 
+// ---------- מסחר בין שחקנים ----------
+// כמה שווה לשחקן עסקה שבה הוא מקבל get ונותן give, ביחס למטרה הראשית שלו
+function dealValue(state, p, get, give) {
+  const pl = state.players[p];
+  const cost = goals(state, p)[0]?.cost ?? {};
+  const need = missing(pl, cost);
+  let v = 0;
+  for (const [r, n] of Object.entries(get)) v += Math.min(n, need[r] ?? 0) * 2 + Math.max(0, n - (need[r] ?? 0)) * 0.8;
+  for (const [r, n] of Object.entries(give)) {
+    const spare = Math.max(0, pl.res[r] - (cost[r] ?? 0));
+    v -= Math.min(n, spare) + Math.max(0, n - spare) * 2.5;
+  }
+  return v;
+}
+function answerTrade(state, p, q) {
+  const near = publicScore(state, q.from) >= state.target - 2;
+  const accept = !near && canAfford(state.players[p], q.get) && dealValue(state, p, q.give, q.get) > 0;
+  return { type: 'answer', accept };
+}
+// הצעה אחת בתור לכל היותר, קלף תמורת קלף, ולא מיד אחרי סירוב
+function offerAction(state, p, top) {
+  const pl = state.players[p];
+  if (!top || state.offers.turn === state.turn) return null;
+  if (state.refused[p] !== null && state.turn - state.refused[p] <= state.players.length) return null;
+  const need = missing(pl, top.cost);
+  if (sumOf(need) < 1 || sumOf(need) > 2) return null;
+  const get = Object.keys(need).find((r) => othersHold(state, p, r) > 0);
+  const spare = RESOURCES.filter((r) => r !== get && pl.res[r] - (top.cost[r] ?? 0) >= 1);
+  if (!get || !spare.length) return null;
+  const a = { type: 'offer', give: { [best(spare, (r) => pl.res[r] - (top.cost[r] ?? 0))]: 1 }, get: { [get]: 1 } };
+  return canOffer(state, p, a.give, a.get) ? a : null;
+}
+
 function mainAction(state, p) {
   const pl = state.players[p];
   if (hasDev(state)) {
@@ -238,6 +275,10 @@ function mainAction(state, p) {
     // לא מבזבזים קלפים שדרושים למטרה הראשית, אלא אם היד גדולה
     const hurts = g !== top && Object.keys(g.cost).some((r) => pl.res[r] - g.cost[r] < (top.cost[r] ?? 0) && top.cost[r]);
     if (!hurts || handSize(pl) > 8) return g.action;
+  }
+  if (hasTrade(state)) {
+    const offer = offerAction(state, p, top);
+    if (offer) return offer;
   }
   for (const g of list.slice(0, 3)) {
     const need = missing(pl, g.cost);
@@ -256,6 +297,7 @@ export function chooseAction(state) {
   if (q?.kind === 'discard') return { type: 'discard', bag: pickDiscard(state, p, q.n) };
   if (q?.kind === 'gold') return { type: 'gold', bag: pickGold(state, p, q.n) };
   if (q?.kind === 'steal') return { type: 'steal', victim: best(q.victims, (v) => publicScore(state, v)) };
+  if (q?.kind === 'trade') return answerTrade(state, p, q);
   if (q?.kind === 'plenty') return { type: 'plentyPick', bag: pickGold(state, p, q.n) };
   if (q?.kind === 'freeEdge') return freeEdgeAction(state, p);
   if (state.phase === 'setup') return setupAction(state, p);

@@ -39,11 +39,25 @@ export class BoardView {
     this.world.style.width = `${b.w}px`;
     this.world.style.height = `${b.h}px`;
     for (const s of [this.tokens, this.marks, this.pieces, this.top]) s.setAttribute('viewBox', `${b.x} ${b.y} ${b.w} ${b.h}`);
-    this.tokens.innerHTML = Object.values(state.hexes).filter((h) => isLand(h) && h.number).map((h) => {
+    this.tokens.innerHTML = this.ports(state) + Object.values(state.hexes).filter((h) => isLand(h) && h.number).map((h) => {
       const p = this.pos('hex', h.id);
       return `<g data-hex="${h.id}" transform="translate(${p.x} ${p.y})"><g>${art.token(h.number)}</g></g>`;
     }).join('');
     this.layout();
+  }
+
+  // נמלים: עיגול בים מול קטע החוף, ושני מזחים אל הצמתים שהנמל משרת
+  ports(state) {
+    return Object.entries(state.ports ?? {}).map(([id, port]) => {
+      const e = this.topo.edges[id], sea = this.topo.hexes[port.sea], k = 0.56;
+      const c = px({ x: e.x + (sea.x - e.x) * k, y: e.y + (sea.y - e.y) * k });
+      const piers = [e.a, e.b].map((v) => {
+        const p = px(this.topo.vertices[v]);
+        const d = `x1="${c.x}" y1="${c.y}" x2="${c.x + (p.x - c.x) * 0.9}" y2="${c.y + (p.y - c.y) * 0.9}"`;
+        return `<line ${d} stroke="#5f3c1f" stroke-width="10" stroke-linecap="round"/><line ${d} stroke="#b98a55" stroke-width="6" stroke-linecap="round"/>`;
+      }).join('');
+      return `${piers}<g data-port="${id}" transform="translate(${c.x} ${c.y})">${art.port(port.kind)}</g>`;
+    }).join('');
   }
 
   layout() {

@@ -5,12 +5,13 @@ import { canAfford, missing, handSize } from '../engine/helpers.js';
 import { edgeSpots, settlementSpots } from '../engine/network.js';
 import { setupStep, setupEdgeSpots, robberSpots, bankRate, inMain } from '../engine/rules/base.js';
 import { movableShips, shipTargets } from '../engine/rules/sea.js';
+import { hasTrade, offersLeftFor } from '../engine/rules/trade.js';
 import { hasDev, canBuyDev, canPlayDev, freeTypes, devCount, DEV_COST, PLAYABLE } from '../engine/rules/dev.js';
 import { chooseAction } from '../ai/ai.js';
 import { T, bagText } from '../text/he.js';
 import { BoardView, ms, run } from './board-view.js';
 import { resIcon, pieceIcon, COLORS } from './pieces.js';
-import { pickBag, bankDialog, devDialog, openDialog, helpDialog } from './dialogs.js';
+import { pickBag, tradeDialog, offerDialog, devDialog, openDialog, helpDialog } from './dialogs.js';
 import { saveGame, clearSave } from './storage.js';
 
 const BUILD = ['road', 'ship', 'settlement', 'city'];
@@ -24,6 +25,8 @@ export function gameScreen(root, first, { onHome, onAgain }) {
   const myColor = COLORS[state.players[me].color];
   const name = (p) => state.players[p].name;
   const dev = hasDev(state); // משחק שמור מגרסה ישנה ממשיך בלי קלפי פיתוח
+  const trade = hasTrade(state); // וגם בלי נמלים ומסחר
+  const rival = state.players.findIndex((p) => p.kind !== 'human');
   const TOOLS = [...BUILD, 'moveShip', 'bank', ...(dev ? ['dev'] : [])];
   const costOf = (t) => (t === 'dev' ? DEV_COST : pieceDef(state, t).cost);
   const costIcons = (t) => Object.entries(costOf(t)).map(([r, n]) => resIcon(r).repeat(n)).join('');
@@ -37,7 +40,7 @@ export function gameScreen(root, first, { onHome, onAgain }) {
     <div class="dice"><div class="die">${die(3)}</div><div class="die">${die(4)}</div></div>
     <footer><div class="hand"></div>
       <div class="tools">${TOOLS.map((t) => `<button class="tool" data-tool="${t}">${pieceIcon(t, myColor)}
-        <span>${T.piece[t] ?? T[t]}</span>${BUILD.includes(t) || t === 'dev' ? `<small>${costIcons(t)}</small>` : ''}${t === 'dev' ? '<b class="badge"></b>' : ''}</button>`).join('')}</div>
+        <span>${T.piece[t] ?? (t === 'bank' && trade ? T.trade : T[t])}</span>${BUILD.includes(t) || t === 'dev' ? `<small>${costIcons(t)}</small>` : ''}${t === 'dev' ? '<b class="badge"></b>' : ''}</button>`).join('')}</div>
       <button class="btn main turn"></button></footer>
     <div class="toast" hidden></div></section>`;
   const $ = (q) => root.querySelector(q);
@@ -97,7 +100,11 @@ export function gameScreen(root, first, { onHome, onAgain }) {
     if (!inMain(state)) return T.no.rollFirst;
     const pl = state.players[me];
     if (t === 'moveShip') return movable().length ? null : T.no.ship;
-    if (t === 'bank') return RESOURCES.some((r) => pl.res[r] >= bankRate(state, me, r)) ? null : T.no.bank;
+    if (t === 'bank') {
+      if (RESOURCES.some((r) => pl.res[r] >= bankRate(state, me, r))) return null;
+      if (!trade) return T.no.bank;
+      return handSize(pl) > 0 && offersLeftFor(state, me) > 0 ? null : T.no.trade;
+    }
     const { cost } = pieceDef(state, t);
     if (!pl.left[t]) return T.no.left(T.piece[t]);
     if (!spotsFor(t).length) return T.no.spot[t];
@@ -139,6 +146,8 @@ export function gameScreen(root, first, { onHome, onAgain }) {
       const piece = mode;
       banner(T.ask.freeEdge(q.n));
       offer(piece, (at) => ({ type: 'freeEdge', piece, at }));
+    } else if (q.kind === 'trade') {
+      dialog = offerDialog(name(q.from), q, canAfford(state.players[me], q.get), (accept) => act({ type: 'answer', accept }));
     } else if (q.kind === 'plenty') {
       dialog = pickBag(T.plentyTitle(q.n), q.n, state.bank, (bag) => act({ type: 'plentyPick', bag }));
     } else if (q.kind === 'steal') {
@@ -244,6 +253,9 @@ export function gameScreen(root, first, { onHome, onAgain }) {
       case 'goldTaken': banner(T.say.got(who, bagText(ev.bag))); await wait(600); break;
       case 'traded': banner(T.say.traded(who, ev.n, T.res[ev.give], T.res[ev.get])); await wait(800); break;
       case 'island': toast(T.say.island(who, ev.bonus), 4200); await wait(900); break;
+      case 'offered': banner(T.say.offered(who)); await wait(ev.p === me ? 300 : 700); break;
+      case 'tradeRefused': toast(T.say.tradeRefused(who)); await wait(700); break;
+      case 'tradeDone': banner(T.say.tradeDone(who, bagText(ev.give), bagText(ev.get))); drawHud(); await wait(1000); break;
       case 'devBought':
         banner(T.say.devBought(who));
         if (ev.p === me) toast(T.say.devGot(T.devCard[ev.card].name));
@@ -330,7 +342,9 @@ export function gameScreen(root, first, { onHome, onAgain }) {
     if (t === 'bank') {
       mode = null;
       prompt();
-      dialog = bankDialog(state, me, (r) => bankRate(state, me, r), (give, get) => act({ type: 'bank', give, get }));
+      dialog = tradeDialog(state, me, (r) => bankRate(state, me, r),
+        trade && rival >= 0 ? { name: name(rival), left: offersLeftFor(state, me) } : null,
+        { onBank: (give, get) => act({ type: 'bank', give, get }), onOffer: (give, get) => act({ type: 'offer', give, get }) });
       return;
     }
     mode = mode === t ? null : t;

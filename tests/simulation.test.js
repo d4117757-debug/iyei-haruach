@@ -22,7 +22,7 @@ function checkInvariants(s) {
 }
 
 test('300 משחקים שלמים של מחשב נגד מחשב מסתיימים בניצחון חוקי', () => {
-  const turns = []; const wins = [0, 0]; let islands = 0, ships = 0, gold = 0, bank = 0, devBought = 0, army = 0;
+  const turns = []; const wins = [0, 0]; let islands = 0, ships = 0, gold = 0, bank = 0, devBought = 0, army = 0, offers = 0, deals = 0;
   for (let seed = 1; seed <= 300; seed++) {
     let s = newGame(seed);
     let steps = 0;
@@ -31,6 +31,8 @@ test('300 משחקים שלמים של מחשב נגד מחשב מסתיימים
       if (a.type === 'gold') gold++;
       if (a.type === 'bank') bank++;
       if (a.type === 'buyDev') devBought++;
+      if (a.type === 'offer') offers++;
+      if (a.type === 'answer' && a.accept) deals++;
       s = apply(s, a).state;
       checkInvariants(s);
       assert.ok(++steps < 6000, `seed ${seed} did not finish`);
@@ -42,7 +44,7 @@ test('300 משחקים שלמים של מחשב נגד מחשב מסתיימים
     if (s.army !== null) army++;
   }
   turns.sort((a, b) => a - b);
-  console.log({ medianTurns: turns[150], min: turns[0], max: turns[299], wins, islandsPerGame: islands / 300, shipsPerGame: ships / 300, gold, bank, devPerGame: devBought / 300, armyGames: army });
+  console.log({ medianTurns: turns[150], min: turns[0], max: turns[299], wins, islandsPerGame: islands / 300, shipsPerGame: ships / 300, gold, bank, devPerGame: devBought / 300, armyGames: army, offersPerGame: offers / 300, dealsPerGame: deals / 300 });
 });
 
 test('משחק שמור ממשיך בדיוק אותו דבר', () => {

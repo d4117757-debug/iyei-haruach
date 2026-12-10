@@ -8,6 +8,7 @@
 //   actions: { שם: { check(state, p, action) -> true/false, run(state, p, action, emit) } },
 //   score(state, p) -> נקודות,
 //   hidden(state, p) -> נקודות מתוך score שהיריבים עוד לא רואים,
+//   bankRate(state, p, res) -> כמה קלפים זהים השחקן נותן לבנק תמורת אחד (נמלים),
 //   on: { שם_אירוע(state, payload, emit) },
 // }
 import { buildTopology } from './hexgrid.js';
@@ -16,8 +17,9 @@ import { SCENARIOS } from '../scenarios/index.js';
 import base from './rules/base.js';
 import sea from './rules/sea.js';
 import dev from './rules/dev.js';
+import trade from './rules/trade.js';
 
-const registry = () => ({ base, sea, dev }); // מודול חדש נרשם כאן
+const registry = () => ({ base, sea, dev, trade }); // מודול חדש נרשם כאן
 export const modulesOf = (state) => state.modules.map((m) => registry()[m]);
 export const scenarioOf = (state) => SCENARIOS[state.scenarioId];
 
